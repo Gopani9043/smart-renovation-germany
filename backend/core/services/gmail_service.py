@@ -264,7 +264,10 @@ class GmailService:
 		Returns:
 			API response dictionary
 		"""
-		credentials = Credentials(token=access_token)
+		credentials = Credentials(
+			token=access_token,
+			scopes=settings.GMAIL_OAUTH_SCOPES
+		)
 		service = build('gmail', 'v1', credentials=credentials)
 		
 		# Get sender email if not provided
@@ -366,7 +369,10 @@ class GmailService:
 		Returns:
 			List of message objects with basic info
 		"""
-		credentials = Credentials(token=access_token)
+		credentials = Credentials(
+			token=access_token,
+			scopes=settings.GMAIL_OAUTH_SCOPES
+		)
 		service = build('gmail', 'v1', credentials=credentials)
 		
 		try:
@@ -394,7 +400,10 @@ class GmailService:
 		Returns:
 			Dictionary with message details (from, subject, body, thread_id, received_at, attachments, etc.)
 		"""
-		credentials = Credentials(token=access_token)
+		credentials = Credentials(
+			token=access_token,
+			scopes=settings.GMAIL_OAUTH_SCOPES
+		)
 		service = build('gmail', 'v1', credentials=credentials)
 		
 		try:
@@ -534,7 +543,10 @@ class GmailService:
 		Returns:
 			Attachment content as bytes
 		"""
-		credentials = Credentials(token=access_token)
+		credentials = Credentials(
+			token=access_token,
+			scopes=settings.GMAIL_OAUTH_SCOPES
+		)
 		service = build('gmail', 'v1', credentials=credentials)
 		
 		try:
@@ -562,7 +574,10 @@ class GmailService:
 		Returns:
 			API response dictionary
 		"""
-		credentials = Credentials(token=access_token)
+		credentials = Credentials(
+			token=access_token,
+			scopes=settings.GMAIL_OAUTH_SCOPES
+		)
 		service = build('gmail', 'v1', credentials=credentials)
 		
 		try:
@@ -607,7 +622,10 @@ class GmailService:
 		Returns:
 			List of message details in the thread
 		"""
-		credentials = Credentials(token=access_token)
+		credentials = Credentials(
+			token=access_token,
+			scopes=settings.GMAIL_OAUTH_SCOPES
+		)
 		service = build('gmail', 'v1', credentials=credentials)
 		
 		try:

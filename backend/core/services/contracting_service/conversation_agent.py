@@ -581,15 +581,22 @@ class ConversationAgent:
                     self.SEND_EMAIL_TOOL,
                     self.FETCH_EMAIL_TOOL,
                     self.ANALYZE_OFFER_TOOL,
-                    self.COMPARE_OFFERS_TOOL,
-                    self.QUERY_OFFER_ANALYSIS_TOOL
+                    self.COMPARE_OFFERS_TOOL
                 ]
+            )
+            
+            # Configure tool usage mode
+            tool_config = genai.protos.ToolConfig(
+                function_calling_config=genai.protos.FunctionCallingConfig(
+                    mode=genai.protos.FunctionCallingConfig.Mode.AUTO
+                )
             )
             
             # Create model with function calling enabled
             model = genai.GenerativeModel(
                 self.gemini_service.model_name,
-                tools=[tools]
+                tools=[tools],
+                tool_config=tool_config
             )
             
             # Prepare content for generation (text + files)
@@ -1872,10 +1879,18 @@ Generated: {analysis.created_at.strftime('%Y-%m-%d %H:%M')}
                 ]
             )
             
+            # Configure tool usage mode
+            tool_config = genai.protos.ToolConfig(
+                function_calling_config=genai.protos.FunctionCallingConfig(
+                    mode=genai.protos.FunctionCallingConfig.Mode.AUTO
+                )
+            )
+            
             # Create model
             model = genai.GenerativeModel(
                 self.gemini_service.model_name,
-                tools=[tools]
+                tools=[tools],
+                tool_config=tool_config
             )
             
             # Generate response

@@ -210,14 +210,8 @@ const PlanningSourceStep: React.FC<PlanningSourceStepProps> = ({
         setDescription(planning.description || "");
         setUserAnswers(planning.user_answers || {});
 
-        if (planning.ai_questions && planning.ai_questions.length > 0) {
-          setShowSubStage(true);
-          setShowQuestionsStage(true);
-        } else if (planning.description) {
-          setShowSubStage(true);
-        } else {
-          onStepChange(2);
-        }
+        // Skip questions stage when importing from planning - go directly to Matching step
+        onStepChange(2);
       }
     } catch (err) {
       console.error("Failed to import planning:", err);
@@ -232,18 +226,8 @@ const PlanningSourceStep: React.FC<PlanningSourceStepProps> = ({
   };
 
   return (
-    <div className="space-y-3">
-      {/* Main Question */}
-      <div>
-        <Heading level={2} className="text-2xl sm:text-3xl mb-3">
-          Do you have a renovation plan?
-        </Heading>
-        <Text className="text-gray-600 text-sm sm:text-base">
-          Choose how you'd like to proceed with your contracting needs
-        </Text>
-      </div>
-
-      {/* Main Stage - Two Options */}
+    <div className="space-y-6">
+      {/* Main Call to Action */}
       <div
         className={`transition-all duration-500 ${
           showSubStage
@@ -251,69 +235,87 @@ const PlanningSourceStep: React.FC<PlanningSourceStepProps> = ({
             : "opacity-100 translate-x-0"
         }`}
       >
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
-          {/* Option 1: Import from Planning Module */}
-          <div
+        <div>
+          {/* Header Section */}
+          <div className="mb-8">
+            <Heading level={2} className="text-2xl sm:text-3xl mb-3 text-gray-900">
+              Let's Find the Right Contractors for Your Project
+            </Heading>
+            <Text className="text-gray-600 text-sm sm:text-base leading-relaxed">
+              We'll use your existing renovation plan to match you with qualified contractors who can bring your vision to life.
+            </Text>
+          </div>
+
+          {/* Info Card */}
+          <div className="bg-gradient-to-br from-emerald-50 to-teal-50 border-2 border-emerald-200 rounded-xl p-6 sm:p-8 mb-6">
+            <div className="flex items-start gap-4 mb-6">
+              <div className="flex-shrink-0 w-12 h-12 bg-emerald-500 rounded-lg flex items-center justify-center shadow-md">
+                <FileText className="w-6 h-6 text-white" />
+              </div>
+              <div className="flex-1">
+                <Heading level={3} className="text-lg sm:text-xl mb-2 text-gray-900">
+                  Import from Planning Module
+                </Heading>
+                <Text className="text-gray-600 text-sm sm:text-base leading-relaxed">
+                  We'll pull your project details from the planning module and use them to find contractors that match your specific needs and requirements.
+                </Text>
+              </div>
+            </div>
+
+            {/* What happens next */}
+            <div className="space-y-3 ml-16">
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-6 h-6 bg-emerald-500 rounded-full flex items-center justify-center mt-0.5">
+                  <CheckCircle2 className="w-4 h-4 text-white" />
+                </div>
+                <Text className="text-gray-700 text-sm">
+                  Import your project details and requirements
+                </Text>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-6 h-6 bg-emerald-500 rounded-full flex items-center justify-center mt-0.5">
+                  <CheckCircle2 className="w-4 h-4 text-white" />
+                </div>
+                <Text className="text-gray-700 text-sm">
+                  Match with qualified contractors
+                </Text>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="flex-shrink-0 w-6 h-6 bg-emerald-500 rounded-full flex items-center justify-center mt-0.5">
+                  <CheckCircle2 className="w-4 h-4 text-white" />
+                </div>
+                <Text className="text-gray-700 text-sm">
+                  Review and connect with the best matches
+                </Text>
+              </div>
+            </div>
+          </div>
+
+          {/* Error Message */}
+          {error && (
+            <div className="bg-red-50 border-l-4 border-red-500 rounded-r-lg p-4 mb-6">
+              <Text className="text-red-800 text-sm">{error}</Text>
+            </div>
+          )}
+
+          {/* Primary CTA Button */}
+          <button
             onClick={handleImportFromPlanning}
-            className={`relative border-2 rounded-lg p-6 sm:p-8 cursor-pointer transition-all ${
-              isImporting ? "opacity-70 pointer-events-none" : "hover:shadow-lg"
-            }`}
+            disabled={isImporting}
+            className="w-full bg-gradient-to-r from-emerald-600 to-emerald-500 text-white px-6 py-4 rounded-xl font-semibold text-base sm:text-lg hover:from-emerald-700 hover:to-emerald-600 transition-all disabled:from-gray-400 disabled:to-gray-400 disabled:cursor-not-allowed shadow-lg shadow-emerald-500/30 hover:shadow-xl hover:shadow-emerald-500/40 flex items-center justify-center gap-3"
           >
-            {/* Importing Badge / Action */}
-            <div className="absolute top-3 right-3 bg-emerald-600 text-white px-3 py-1 rounded-full text-xs font-medium flex items-center gap-2">
-              {isImporting ? (
-                <>
-                  <Loader2 className="w-3 h-3 animate-spin" />
-                  <span>Importing</span>
-                </>
-              ) : (
-                <>
-                  <FileText className="w-3 h-3" />
-                  <span>Import</span>
-                </>
-              )}
-            </div>
-
-            <div className="flex flex-col items-center text-center">
-              <div className="bg-gray-200 p-4 rounded-full mb-4">
-                <FileText className="w-8 h-8 sm:w-10 sm:h-10 text-gray-400" />
-              </div>
-              <Heading
-                level={3}
-                className="text-lg sm:text-xl mb-2 text-gray-900"
-              >
-                Import from Planning the Work Module
-              </Heading>
-              <Text className="text-gray-600 text-sm sm:text-base">
-                Use your existing renovation plan to find matching contractors
-              </Text>
-            </div>
-          </div>
-
-          {/* Option 2: I need specific help */}
-          <div
-            onClick={() => setShowSubStage(true)}
-            className="relative border-2 border-emerald-300 bg-white hover:bg-emerald-50 rounded-lg p-6 sm:p-8 cursor-pointer transition-all hover:shadow-lg hover:border-emerald-500 group"
-          >
-            <div className="flex flex-col items-center text-center">
-              <div className="bg-emerald-100 p-4 rounded-full mb-4 group-hover:bg-emerald-200 transition-colors">
-                <Upload className="w-8 h-8 sm:w-10 sm:h-10 text-emerald-600" />
-              </div>
-              <Heading
-                level={3}
-                className="text-lg sm:text-xl mb-2 text-gray-900"
-              >
-                I need specific help
-              </Heading>
-              <Text className="text-gray-600 text-sm sm:text-base mb-4">
-                Describe your contracting needs and upload relevant documents
-              </Text>
-              <div className="flex items-center gap-2 text-emerald-600 font-medium text-sm">
-                <span>Get Started</span>
-                <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-              </div>
-            </div>
-          </div>
+            {isImporting ? (
+              <>
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span>Importing your plan...</span>
+              </>
+            ) : (
+              <>
+                <span>Continue with My Renovation Plan</span>
+                <ArrowRight className="w-5 h-5" />
+              </>
+            )}
+          </button>
         </div>
       </div>
 
