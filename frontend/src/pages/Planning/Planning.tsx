@@ -243,27 +243,39 @@ export function Planning() {
 
           {/* Footer Buttons */}
           <div className="flex items-center gap-3 pt-6 border-t">
-            <Button 
-              variant="primary" 
+            <Button
+              variant="primary"
               onClick={handleExportPlan}
               disabled={!projectPlan}
             >
               <Download className="w-4 h-4 mr-2" />
               Export Plan
             </Button>
-            <Button 
-              variant="primary" 
+            <Button
+              variant="primary"
               onClick={handleSaveDraft}
               disabled={!projectPlan}
             >
               <Save className="w-4 h-4 mr-2" />
               Save Draft
             </Button>
-            <Button 
-              className="ml-auto bg-emerald-600 hover:bg-emerald-700"
-              disabled={!projectPlan}
+            <Button
+              className="ml-auto bg-gradient-to-r from-emerald-600 to-blue-600 hover:from-emerald-700 hover:to-blue-700 text-white font-semibold shadow-lg"
+              disabled={!apiPlanData?.plan}
+              onClick={() => {
+                if (apiPlanData?.plan) {
+                  // Store planning data in localStorage for financing module
+                  localStorage.setItem('planningData', JSON.stringify({
+                    projectPlan,
+                    apiPlanData,
+                    timestamp: new Date().toISOString()
+                  }));
+                  navigate("/financing");
+                }
+              }}
+              title={!apiPlanData?.plan ? "Please generate a plan first" : "Continue to get cost estimates and financing options"}
             >
-              Continue to Financing
+              Continue to Financing & Costs
               <ArrowRight className="w-4 h-4 ml-2" />
             </Button>
           </div>

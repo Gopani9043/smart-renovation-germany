@@ -3,6 +3,7 @@ import React, { useState, useEffect } from "react";
 import Text from "../../components/Text/Text";
 import { X, CheckCircle2, Loader2 } from "lucide-react";
 import FinancingAssistant from "../../components/FinancingAssistant/FinancingAssistant";
+import CostEstimationResults from "../../components/CostEstimationResults";
 import { useNavigate } from "react-router-dom";
 
 // Import ProjectContext to access selected project
@@ -12,7 +13,7 @@ import { useProject } from "../../contexts/ProjectContext";
 import { mapProjectToFinancingForm, hasMinimumProjectData, getAutoFillMessage } from "../../utils/projectToFinancingMapper";
 
 // Import types
-import { FormData, RAGAnalysisResult, CostEstimateResponse } from '../../types/financing.types';
+import { FinancingFormData, RAGAnalysisResult, CostEstimateResponse } from '../../types/financing.types';
 
 // Import constants - single source of truth
 import {
@@ -44,7 +45,7 @@ const Financing: React.FC = () => {
   const { selectedProject } = useProject();
   const navigate = useNavigate();
 
-  const [formData, setFormData] = useState<FormData>(DEFAULT_FORM_DATA);
+  const [formData, setFormData] = useState<FinancingFormData>(DEFAULT_FORM_DATA);
 
   // Multi-step form state
   const [currentStep, setCurrentStep] = useState<number>(1); // 1 = Area Selection, 2 = Detailed Questions
@@ -70,9 +71,68 @@ const Financing: React.FC = () => {
   const [isLoadingFinancing, setIsLoadingFinancing] = useState(false);
   const [isLoadingImage, setIsLoadingImage] = useState(false);
 
-  // Auto-fill form from selected project on component mount
+  // Multimodal AI: File upload states
+  const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
+  const [uploadPreviews, setUploadPreviews] = useState<{file: File, preview: string, type: 'image' | 'video'}[]>([]);
+  const [uploadedImagesBase64, setUploadedImagesBase64] = useState<any[]>([]);  // Store images for image generation
+
+  // Saved results state (hidden from users, auto-save only)
+  // Results are saved automatically but not displayed
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [savedResultId, setSavedResultId] = useState<number | null>(null);
+
+  // Auto-fill form from selected project or planning data on component mount
   useEffect(() => {
-    if (hasMinimumProjectData(selectedProject)) {
+    // First check for planning data from Planning module
+    const planningDataStr = localStorage.getItem('planningData');
+    if (planningDataStr) {
+      try {
+        const planningData = JSON.parse(planningDataStr);
+        console.log('Auto-filling financing form from planning module:', planningData);
+
+        // Map planning data to financing form
+        const planData = planningData.projectPlan;
+        const preFilledData: Partial<FinancingFormData> = {
+          ...formData,
+          renovationType: 'general', // Default, can be more specific based on goals
+          propertyLocation: planData.bundesland || '',
+          bathroomSize: planData.buildingSize || undefined,
+          // Map more fields as needed
+        };
+
+        // Try to infer renovation type from goals
+        const goals = planData.goals || [];
+        if (goals.some((g: string) => g.toLowerCase().includes('bathroom'))) {
+          preFilledData.renovationType = 'bathroom';
+        } else if (goals.some((g: string) => g.toLowerCase().includes('kitchen'))) {
+          preFilledData.renovationType = 'kitchen';
+        } else if (goals.some((g: string) => g.toLowerCase().includes('roof'))) {
+          preFilledData.renovationType = 'roofing';
+        }
+
+        setFormData(preFilledData as FinancingFormData);
+
+        // Generate and show auto-fill message
+        setAutoFillMessage(`Pre-filled from your planning: ${planData.buildingType} renovation in ${planData.bundesland} with budget of €${planData.budget?.toLocaleString()}`);
+        setShowAutoFillBanner(true);
+
+        // Auto-hide banner after 10 seconds
+        const timer = setTimeout(() => {
+          setShowAutoFillBanner(false);
+        }, 10000);
+
+        // Clear planning data after use
+        localStorage.removeItem('planningData');
+
+        return () => clearTimeout(timer);
+      } catch (e) {
+        console.error('Failed to parse planning data:', e);
+        localStorage.removeItem('planningData');
+      }
+    }
+    // Otherwise, check for selected project
+    else if (hasMinimumProjectData(selectedProject)) {
       console.log('Auto-filling financing form from project:', selectedProject);
       const preFilledData = mapProjectToFinancingForm(selectedProject!);
       setFormData(preFilledData);
@@ -91,12 +151,12 @@ const Financing: React.FC = () => {
     }
   }, [selectedProject]);
 
-  const handleInputChange = (field: keyof FormData, value: string | string[]) => {
+  const handleInputChange = (field: keyof FinancingFormData, value: string | string[]) => {
     setFormData(prev => ({ ...prev, [field]: value }));
   };
 
   // Handle multiselect changes
-  const handleMultiSelectChange = (field: keyof FormData, selectedValue: string) => {
+  const handleMultiSelectChange = (field: keyof FinancingFormData, selectedValue: string) => {
     const currentValues = (formData[field] as string[]) || [];
     const newValues = currentValues.includes(selectedValue)
       ? currentValues.filter(v => v !== selectedValue)
@@ -106,86 +166,93 @@ const Financing: React.FC = () => {
 
   // Get questions based on selected renovation type and current step
   const getCurrentQuestions = (): Question[] => {
-    if (!formData.renovationType || formData.renovationType !== 'bathroom') {
+    if (!formData.renovationType) {
       return [];
     }
 
-    // STEP 1: Show area selection only
-    if (currentStep === 1) {
-      return RENOVATION_QUESTIONS[formData.renovationType] || [];
+    // For bathroom, use the existing 2-step approach (area selection + detailed questions)
+    if (formData.renovationType === 'bathroom') {
+      // STEP 1: Show area selection only
+      if (currentStep === 1) {
+        return RENOVATION_QUESTIONS[formData.renovationType] || [];
+      }
+
+      // STEP 2: Show detailed questions based on selected areas
+      if (currentStep === 2) {
+        const questions: Question[] = [];
+        const selectedAreas = formData.bathroomRenovationAreas || [];
+
+        console.log('[Form] Step 2 - Selected Areas:', selectedAreas);
+        console.log('[Form] Building question list based on selections...');
+
+        // Always show Renovation Goal and Common Fields
+        console.log('[Form] Adding: Renovation Goal (always shown)');
+        questions.push(...RENOVATION_GOAL_QUESTIONS);
+
+        console.log('[Form] Adding: Common Fields (always shown)');
+        questions.push(...COMMON_FIELDS_QUESTIONS);
+
+        // Conditionally add sections based on selected areas
+        if (selectedAreas.includes('shower_area')) {
+          console.log('[Form] Adding: Shower Area questions');
+          questions.push(...SHOWER_AREA_QUESTIONS);
+        }
+        if (selectedAreas.includes('bathtub')) {
+          console.log('[Form] Adding: Bathtub questions');
+          questions.push(...BATHTUB_QUESTIONS);
+        }
+        if (selectedAreas.includes('toilet_area')) {
+          console.log('[Form] Adding: Toilet Area questions');
+          questions.push(...TOILET_AREA_QUESTIONS);
+        }
+        if (selectedAreas.includes('washbasin_area')) {
+          console.log('[Form] Adding: Washbasin Area questions');
+          questions.push(...WASHBASIN_AREA_QUESTIONS);
+        }
+        if (selectedAreas.includes('tiles_surfaces')) {
+          console.log('[Form] Adding: Tiles & Surfaces questions');
+          questions.push(...TILES_SURFACES_QUESTIONS);
+        }
+        if (selectedAreas.includes('electrical_lighting')) {
+          console.log('[Form] Adding: Electrical & Lighting questions');
+          questions.push(...ELECTRICAL_LIGHTING_QUESTIONS);
+        }
+        if (selectedAreas.includes('plumbing')) {
+          console.log('[Form] Adding: Plumbing questions');
+          questions.push(...PLUMBING_QUESTIONS);
+        }
+        if (selectedAreas.includes('water_pressure')) {
+          console.log('[Form] Adding: Water Pressure questions');
+          questions.push(...WATER_PRESSURE_QUESTIONS);
+        }
+        if (selectedAreas.includes('heating')) {
+          console.log('[Form] Adding: Heating questions');
+          questions.push(...HEATING_QUESTIONS);
+        }
+        if (selectedAreas.includes('ventilation')) {
+          console.log('[Form] Adding: Ventilation questions');
+          questions.push(...VENTILATION_QUESTIONS);
+        }
+        if (selectedAreas.includes('accessories')) {
+          console.log('[Form] Adding: Accessories questions');
+          questions.push(...ACCESSORIES_QUESTIONS);
+        }
+        if (selectedAreas.includes('waterproofing')) {
+          console.log('[Form] Adding: Waterproofing questions');
+          questions.push(...WATERPROOFING_QUESTIONS);
+        }
+
+        console.log('[Form] Total questions to display:', questions.length);
+
+        return questions;
+      }
     }
 
-    // STEP 2: Show detailed questions based on selected areas
-    if (currentStep === 2) {
-      const questions: Question[] = [];
-      const selectedAreas = formData.bathroomRenovationAreas || [];
-
-      console.log('[Form] Step 2 - Selected Areas:', selectedAreas);
-      console.log('[Form] Building question list based on selections...');
-
-      // Always show Renovation Goal and Common Fields
-      console.log('[Form] Adding: Renovation Goal (always shown)');
-      questions.push(...RENOVATION_GOAL_QUESTIONS);
-
-      console.log('[Form] Adding: Common Fields (always shown)');
-      questions.push(...COMMON_FIELDS_QUESTIONS);
-
-      // Conditionally add sections based on selected areas
-      if (selectedAreas.includes('shower_area')) {
-        console.log('[Form] Adding: Shower Area questions');
-        questions.push(...SHOWER_AREA_QUESTIONS);
-      }
-      if (selectedAreas.includes('bathtub')) {
-        console.log('[Form] Adding: Bathtub questions');
-        questions.push(...BATHTUB_QUESTIONS);
-      }
-      if (selectedAreas.includes('toilet_area')) {
-        console.log('[Form] Adding: Toilet Area questions');
-        questions.push(...TOILET_AREA_QUESTIONS);
-      }
-      if (selectedAreas.includes('washbasin_area')) {
-        console.log('[Form] Adding: Washbasin Area questions');
-        questions.push(...WASHBASIN_AREA_QUESTIONS);
-      }
-      if (selectedAreas.includes('tiles_surfaces')) {
-        console.log('[Form] Adding: Tiles & Surfaces questions');
-        questions.push(...TILES_SURFACES_QUESTIONS);
-      }
-      if (selectedAreas.includes('electrical_lighting')) {
-        console.log('[Form] Adding: Electrical & Lighting questions');
-        questions.push(...ELECTRICAL_LIGHTING_QUESTIONS);
-      }
-      if (selectedAreas.includes('plumbing')) {
-        console.log('[Form] Adding: Plumbing questions');
-        questions.push(...PLUMBING_QUESTIONS);
-      }
-      if (selectedAreas.includes('water_pressure')) {
-        console.log('[Form] Adding: Water Pressure questions');
-        questions.push(...WATER_PRESSURE_QUESTIONS);
-      }
-      if (selectedAreas.includes('heating')) { // NEW
-        console.log('[Form] Adding: Heating questions');
-        questions.push(...HEATING_QUESTIONS);
-      }
-      if (selectedAreas.includes('ventilation')) { // NEW
-        console.log('[Form] Adding: Ventilation questions');
-        questions.push(...VENTILATION_QUESTIONS);
-      }
-      if (selectedAreas.includes('accessories')) {
-        console.log('[Form] Adding: Accessories questions');
-        questions.push(...ACCESSORIES_QUESTIONS);
-      }
-      if (selectedAreas.includes('waterproofing')) {
-        console.log('[Form] Adding: Waterproofing questions');
-        questions.push(...WATERPROOFING_QUESTIONS);
-      }
-
-      console.log('[Form] Total questions to display:', questions.length);
-
-      return questions;
-    }
-
-    return [];
+    // For all other renovation types, show all questions directly (no multi-step)
+    console.log(`[Form] Loading questions for renovation type: ${formData.renovationType}`);
+    const questions = RENOVATION_QUESTIONS[formData.renovationType] || [];
+    console.log(`[Form] Found ${questions.length} questions for ${formData.renovationType}`);
+    return questions;
   };
 
   const currentQuestions = getCurrentQuestions();
@@ -198,7 +265,7 @@ const Financing: React.FC = () => {
     if (currentQuestions && currentQuestions.length > 0) {
       const requiredQuestions = currentQuestions.filter(q => q.required);
       const allRequiredAnswered = requiredQuestions.every(q => {
-        const answer = formData[q.id as keyof FormData];
+        const answer = formData[q.id as keyof FinancingFormData];
         if (Array.isArray(answer)) {
           return answer.length > 0;
         }
@@ -210,16 +277,18 @@ const Financing: React.FC = () => {
     return true;
   };
 
-  // Handle Next button (Step 1 -> Step 2)
+  // Handle Next button (Step 1 -> Step 2) - Only for bathroom renovation
   const handleNextStep = () => {
-    // Validate that at least one area is selected
-    if (!formData.bathroomRenovationAreas || formData.bathroomRenovationAreas.length === 0) {
-      alert('Please select at least one renovation area to continue.');
-      return;
+    // Only for bathroom renovation - validate that at least one area is selected
+    if (formData.renovationType === 'bathroom') {
+      if (!formData.bathroomRenovationAreas || formData.bathroomRenovationAreas.length === 0) {
+        window.alert('Please select at least one renovation area to continue.');
+        return;
+      }
+      setCurrentStep(2);
+      // Scroll to top when moving to next step
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-    setCurrentStep(2);
-    // Scroll to top when moving to next step
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   // Handle Back button (Step 2 -> Step 1)
@@ -239,10 +308,42 @@ const Financing: React.FC = () => {
       console.log('='.repeat(80));
       console.log('Form Data being sent to backend:');
       console.log(JSON.stringify(formData, null, 2));
+      console.log('Uploaded files:', uploadedFiles.length);
       console.log('='.repeat(80));
 
-      // Call cost estimation - backend will return original prompt
-      const response = await geminiService.generateCostEstimate(formData);
+      let response;
+
+      // Use multimodal endpoint if files are uploaded
+      if (uploadedFiles.length > 0) {
+        console.log('Using MULTIMODAL endpoint with uploaded files');
+
+        // Create FormData for multipart/form-data request
+        const formDataMultipart = new FormData();
+        formDataMultipart.append('form_data', JSON.stringify(formData));
+
+        // Append all uploaded files
+        uploadedFiles.forEach((file, index) => {
+          formDataMultipart.append('files', file);
+        });
+
+        // Call multimodal API
+        const apiResponse = await fetch('/api/financing/multimodal-cost-estimate/', {
+          method: 'POST',
+          body: formDataMultipart,
+          // Don't set Content-Type header - browser will set it with boundary
+        });
+
+        if (!apiResponse.ok) {
+          const errorData = await apiResponse.json();
+          throw new Error(errorData.message || errorData.error || 'Multimodal analysis failed');
+        }
+
+        response = await apiResponse.json();
+      } else {
+        console.log('Using STANDARD endpoint (no files uploaded)');
+        // Call standard cost estimation - backend will return original prompt
+        response = await geminiService.generateCostEstimate(formData);
+      }
 
       console.log('='.repeat(80));
       console.log('FRONTEND: Cost estimate received from backend');
@@ -256,13 +357,22 @@ const Financing: React.FC = () => {
       setOriginalPrompt(originalPromptFromBackend);
       setCostEstimateData(response);
 
+      // Store uploaded images for image generation
+      if (response._uploadedImages && response._uploadedImages.length > 0) {
+        setUploadedImagesBase64(response._uploadedImages);
+        console.log('Stored uploaded images for image generation:', response._uploadedImages.length);
+      }
+
       console.log('='.repeat(80));
       console.log('FRONTEND: Stored original prompt and cost estimate for future use');
       console.log('Original Prompt Length:', originalPromptFromBackend.length);
+      console.log('Multimodal:', response._multimodal || false);
+      console.log('Files Analyzed:', response._filesAnalyzed || 0);
+      console.log('Uploaded Images Stored:', response._uploadedImages?.length || 0);
       console.log('='.repeat(80));
 
       // Remove the internal fields before displaying
-      const { _originalPrompt, _formData, ...costEstimate } = response;
+      const { _originalPrompt, _formData, _multimodal, _filesAnalyzed, ...costEstimate } = response;
 
       // Set the cost estimate result
       setAnalysisResult({
@@ -271,6 +381,11 @@ const Financing: React.FC = () => {
         summary: '',
         nextSteps: []
       });
+
+      // Auto-save the result after a short delay
+      setTimeout(() => {
+        autoSaveResult();
+      }, 500);
 
       // Scroll to results
       setTimeout(() => {
@@ -344,7 +459,7 @@ const Financing: React.FC = () => {
 
     } catch (error) {
       console.error('[Financing] Failed to get financing options:', error);
-      alert(error instanceof Error ? error.message : 'Failed to get financing options');
+      window.alert(error instanceof Error ? error.message : 'Failed to get financing options');
     } finally {
       setIsLoadingFinancing(false);
     }
@@ -362,10 +477,13 @@ const Financing: React.FC = () => {
       // Extract clean cost estimate without internal fields
       const { _originalPrompt, _formData, ...cleanCostEstimate } = costEstimateData!;
 
+      console.log('Sending uploaded images for generation:', uploadedImagesBase64.length);
+
       const result = await geminiService.generateImageDescription(
         originalPrompt,
         cleanCostEstimate,
-        formData
+        formData,
+        uploadedImagesBase64  // Pass uploaded images for photo-based generation
       );
 
       console.log('='.repeat(80));
@@ -385,7 +503,7 @@ const Financing: React.FC = () => {
 
     } catch (error) {
       console.error('[Financing] Failed to generate image:', error);
-      alert(error instanceof Error ? error.message : 'Failed to generate image description');
+      window.alert(error instanceof Error ? error.message : 'Failed to generate image description');
     } finally {
       setIsLoadingImage(false);
     }
@@ -397,15 +515,130 @@ const Financing: React.FC = () => {
     navigate('/contracting');
   };
 
+  // Auto-save result (called automatically after analysis)
+  const autoSaveResult = async () => {
+    if (!analysisResult || !costEstimateData) {
+      return;
+    }
+
+    try {
+      setIsSaving(true);
+
+      // Generate automatic name from renovation type and timestamp
+      const timestamp = new Date().toLocaleString('de-DE');
+      const renovationType = formData.renovationType || 'renovation';
+      const resultName = `${renovationType.charAt(0).toUpperCase() + renovationType.slice(1)} - ${timestamp}`;
+
+      const payload = {
+        form_data: formData,
+        cost_estimate: analysisResult.costEstimate,
+        financing_options: financingOptions,
+        image_description: imageDescription,
+        result_name: resultName,
+        _ragMetadata: costEstimateData?._ragMetadata || {},
+      };
+
+      console.log('Auto-saving result with payload:', payload);
+
+      const response = await fetch('/api/financing/results/save/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+
+      // Check if response is OK before parsing
+      if (!response.ok) {
+        const text = await response.text();
+        console.error('Server error response:', text);
+        throw new Error(`Server error: ${response.status} - ${text.substring(0, 200)}`);
+      }
+
+      const data = await response.json();
+
+      if (data.success) {
+        setSaveSuccess(true);
+        setSavedResultId(data.result_id);
+
+        // Auto-hide success message after 3 seconds
+        setTimeout(() => setSaveSuccess(false), 3000);
+
+        console.log(`Result auto-saved successfully! ID: ${data.result_id}`);
+      } else {
+        throw new Error(data.message || 'Failed to save result');
+      }
+    } catch (error) {
+      console.error('Failed to auto-save result:', error);
+      // Silent fail - don't show alert to user for auto-save failures
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Saved results management removed - all results are auto-saved silently
+
+  // Handle file upload (images and videos)
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+
+    // Validate file types and sizes
+    const validFiles = files.filter(file => {
+      const isImage = file.type.startsWith('image/');
+      const isVideo = file.type.startsWith('video/');
+      const isValidSize = file.size <= 50 * 1024 * 1024; // 50MB max
+
+      if (!isImage && !isVideo) {
+        window.alert(`${file.name} is not an image or video file.`);
+        return false;
+      }
+
+      if (!isValidSize) {
+        window.alert(`${file.name} is too large. Maximum size is 50MB.`);
+        return false;
+      }
+
+      return true;
+    });
+
+    // Create previews
+    const newPreviews = validFiles.map(file => {
+      const isImage = file.type.startsWith('image/');
+      return {
+        file,
+        preview: URL.createObjectURL(file),
+        type: (isImage ? 'image' : 'video') as 'image' | 'video'
+      };
+    });
+
+    setUploadedFiles(prev => [...prev, ...validFiles]);
+    setUploadPreviews(prev => [...prev, ...newPreviews]);
+  };
+
+  // Remove uploaded file
+  const removeUploadedFile = (index: number) => {
+    setUploadedFiles(prev => prev.filter((_, i) => i !== index));
+    setUploadPreviews(prev => {
+      const newPreviews = prev.filter((_, i) => i !== index);
+      // Revoke old preview URL to avoid memory leaks
+      if (prev[index]) {
+        URL.revokeObjectURL(prev[index].preview);
+      }
+      return newPreviews;
+    });
+  };
+
   return (
     <div className="max-w-6xl mx-auto">
       {/* Header */}
-      <div className="mb-8">
-        <Heading level={1}>Financing Your Renovation</Heading>
-        <Text className="text-gray-600 mt-2">
-          Find the best loans, subsidies, and grants for your renovation project based on your specific needs and financial situation.
-        </Text>
+      <div className="mb-8 flex items-start justify-between">
+        <div className="flex-1">
+          <Heading level={1}>Financing Your Renovation</Heading>
+          <Text className="text-gray-600 mt-2">
+            Find the best loans, subsidies, and grants for your renovation project based on your specific needs and financial situation.
+          </Text>
+        </div>
       </div>
+
+      {/* Saved Results section removed - auto-save works silently in background */}
 
       {/* Questionnaire Form */}
       <div className="bg-white rounded-lg shadow-md p-8">
@@ -463,6 +696,78 @@ const Financing: React.FC = () => {
                 <option key={opt.value} value={opt.value}>{opt.label}</option>
               ))}
             </select>
+          </div>
+
+          {/* Multimodal AI: Upload Images/Videos */}
+          <div className="border-2 border-dashed border-emerald-300 rounded-lg p-6 bg-emerald-50">
+            <div className="flex items-start gap-3 mb-4">
+              <div className="text-3xl">🎥📷</div>
+              <div className="flex-1">
+                <h3 className="text-lg font-semibold text-emerald-800 mb-1">
+                  Add Photos or Videos (Optional)
+                </h3>
+                <p className="text-sm text-gray-600">
+                  Upload images or videos of your space for more accurate AI analysis. Our modern multimodal AI can understand visual context to provide better cost estimates and recommendations.
+                </p>
+              </div>
+            </div>
+
+            {/* File Upload Input */}
+            <div className="mb-4">
+              <label className="cursor-pointer">
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*,video/*"
+                  onChange={handleFileUpload}
+                  className="hidden"
+                />
+                <div className="flex items-center justify-center gap-2 px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium transition">
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                  </svg>
+                  Upload Images/Videos
+                </div>
+              </label>
+              <p className="text-xs text-gray-500 mt-2">
+                Supported: JPG, PNG, GIF, MP4, MOV, AVI (max 50MB per file)
+              </p>
+            </div>
+
+            {/* File Previews */}
+            {uploadPreviews.length > 0 && (
+              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+                {uploadPreviews.map((preview, index) => (
+                  <div key={index} className="relative group">
+                    <div className="aspect-square rounded-lg overflow-hidden bg-gray-100 border-2 border-emerald-200">
+                      {preview.type === 'image' ? (
+                        <img
+                          src={preview.preview}
+                          alt={`Upload ${index + 1}`}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <video
+                          src={preview.preview}
+                          className="w-full h-full object-cover"
+                          controls={false}
+                        />
+                      )}
+                    </div>
+                    <button
+                      onClick={() => removeUploadedFile(index)}
+                      className="absolute top-2 right-2 bg-red-600 hover:bg-red-700 text-white rounded-full p-1.5 opacity-0 group-hover:opacity-100 transition-opacity"
+                      aria-label="Remove file"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                    <div className="absolute bottom-2 left-2 bg-black bg-opacity-70 text-white text-xs px-2 py-1 rounded">
+                      {preview.type === 'image' ? '📷 Image' : '🎥 Video'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -538,8 +843,8 @@ const Financing: React.FC = () => {
                 {/* Select Dropdown */}
                 {question.type === 'select' && (
                   <select
-                    value={(formData[question.id as keyof FormData] as string) || ''}
-                    onChange={(e) => handleInputChange(question.id as keyof FormData, e.target.value)}
+                    value={(formData[question.id as keyof FinancingFormData] as string) || ''}
+                    onChange={(e) => handleInputChange(question.id as keyof FinancingFormData, e.target.value)}
                     className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"
                   >
                     <option value="">Select an option...</option>
@@ -561,8 +866,8 @@ const Financing: React.FC = () => {
                           type="radio"
                           name={question.id}
                           value={opt.value}
-                          checked={(formData[question.id as keyof FormData] as string) === opt.value}
-                          onChange={(e) => handleInputChange(question.id as keyof FormData, e.target.value)}
+                          checked={(formData[question.id as keyof FinancingFormData] as string) === opt.value}
+                          onChange={(e) => handleInputChange(question.id as keyof FinancingFormData, e.target.value)}
                           className="mt-1 w-4 h-4 text-emerald-600 focus:ring-emerald-500"
                         />
                         <div className="flex-1">
@@ -584,18 +889,18 @@ const Financing: React.FC = () => {
                             type="radio"
                             name={question.id}
                             value="other"
-                            checked={(formData[question.id as keyof FormData] as string) === 'other'}
-                            onChange={(e) => handleInputChange(question.id as keyof FormData, 'other')}
+                            checked={(formData[question.id as keyof FinancingFormData] as string) === 'other'}
+                            onChange={(e) => handleInputChange(question.id as keyof FinancingFormData, 'other')}
                             className="mt-1 w-4 h-4 text-emerald-600 focus:ring-emerald-500"
                           />
                           <div className="flex-1">
                             <span className="text-gray-700 font-medium">Other (specify)</span>
-                            {(formData[question.id as keyof FormData] as string) === 'other' && (
+                            {(formData[question.id as keyof FinancingFormData] as string) === 'other' && (
                               <input
                                 type="text"
                                 placeholder={question.otherPlaceholder || 'Please specify...'}
-                                value={(formData[`${question.id}_other` as keyof FormData] as string) || ''}
-                                onChange={(e) => handleInputChange(`${question.id}_other` as keyof FormData, e.target.value)}
+                                value={(formData[`${question.id}_other` as keyof FinancingFormData] as string) || ''}
+                                onChange={(e) => handleInputChange(`${question.id}_other` as keyof FinancingFormData, e.target.value)}
                                 className="mt-2 w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
                                 autoFocus
                               />
@@ -618,8 +923,8 @@ const Financing: React.FC = () => {
                         <input
                           type="checkbox"
                           value={opt.value}
-                          checked={((formData[question.id as keyof FormData] as string[]) || []).includes(opt.value)}
-                          onChange={() => handleMultiSelectChange(question.id as keyof FormData, opt.value)}
+                          checked={((formData[question.id as keyof FinancingFormData] as string[]) || []).includes(opt.value)}
+                          onChange={() => handleMultiSelectChange(question.id as keyof FinancingFormData, opt.value)}
                           className="mt-1 w-5 h-5 text-emerald-600 focus:ring-emerald-500 rounded"
                         />
                         <div className="flex-1">
@@ -640,25 +945,25 @@ const Financing: React.FC = () => {
                           <div className="flex items-start gap-2">
                             <input
                               type="checkbox"
-                              checked={!!formData[`${question.id}_other` as keyof FormData]}
+                              checked={!!formData[`${question.id}_other` as keyof FinancingFormData]}
                               onChange={(e) => {
                                 if (!e.target.checked) {
-                                  handleInputChange(`${question.id}_other` as keyof FormData, '');
+                                  handleInputChange(`${question.id}_other` as keyof FinancingFormData, '');
                                 } else {
-                                  handleInputChange(`${question.id}_other` as keyof FormData, ' ');
+                                  handleInputChange(`${question.id}_other` as keyof FinancingFormData, ' ');
                                 }
                               }}
                               className="mt-1 w-5 h-5 text-emerald-600 focus:ring-emerald-500 rounded"
                             />
                             <div className="flex-1">
                               <span className="text-gray-700 font-medium">Other (specify)</span>
-                              {!!formData[`${question.id}_other` as keyof FormData] && (
+                              {!!formData[`${question.id}_other` as keyof FinancingFormData] && (
                                 <input
                                   type="text"
                                   name={`${question.id}_other`}
                                   placeholder={question.otherPlaceholder || 'Please specify...'}
-                                  value={(formData[`${question.id}_other` as keyof FormData] as string) || ''}
-                                  onChange={(e) => handleInputChange(`${question.id}_other` as keyof FormData, e.target.value)}
+                                  value={(formData[`${question.id}_other` as keyof FinancingFormData] as string) || ''}
+                                  onChange={(e) => handleInputChange(`${question.id}_other` as keyof FinancingFormData, e.target.value)}
                                   className="mt-2 w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none"
                                   autoFocus
                                 />
@@ -679,8 +984,8 @@ const Financing: React.FC = () => {
                       min={question.min}
                       max={question.max}
                       placeholder={question.placeholder}
-                      value={formData[question.id as keyof FormData] || ''}
-                      onChange={(e) => handleInputChange(question.id as keyof FormData, e.target.value)}
+                      value={formData[question.id as keyof FinancingFormData] || ''}
+                      onChange={(e) => handleInputChange(question.id as keyof FinancingFormData, e.target.value)}
                       className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"
                     />
                     {question.unit && (
@@ -697,8 +1002,8 @@ const Financing: React.FC = () => {
                     <input
                       type="text"
                       placeholder={question.placeholder}
-                      value={(formData[question.id as keyof FormData] as string) || ''}
-                      onChange={(e) => handleInputChange(question.id as keyof FormData, e.target.value)}
+                      value={(formData[question.id as keyof FinancingFormData] as string) || ''}
+                      onChange={(e) => handleInputChange(question.id as keyof FinancingFormData, e.target.value)}
                       className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"
                     />
                   </div>
@@ -726,8 +1031,8 @@ const Financing: React.FC = () => {
               </button>
             )}
 
-            {/* Next Button (only show on Step 1) */}
-            {currentStep === 1 && (
+            {/* Next Button (only show on Step 1 for bathroom renovation) */}
+            {currentStep === 1 && formData.renovationType === 'bathroom' && (
               <button
                 onClick={handleNextStep}
                 disabled={!formData.bathroomRenovationAreas || formData.bathroomRenovationAreas.length === 0}
@@ -747,8 +1052,11 @@ const Financing: React.FC = () => {
         </div>
       )}
 
-      {/* Analyze Budget Button - Only show on Step 2 */}
-      {formData.renovationType && currentStep === 2 && (
+      {/* Analyze Budget Button - Show on Step 2 for bathroom, or immediately for other types */}
+      {formData.renovationType && (
+        (formData.renovationType === 'bathroom' && currentStep === 2) ||
+        (formData.renovationType !== 'bathroom' && currentQuestions.length > 0)
+      ) && (
         <div className="bg-white rounded-lg shadow-md p-8 mt-6">
           <div className="flex flex-col items-center justify-center">
             <h2 className="text-2xl font-semibold text-emerald-800 mb-4">
@@ -823,83 +1131,21 @@ const Financing: React.FC = () => {
         </div>
       )}
 
-      {/* Analysis Results Section */}
+      {/* Analysis Results Section - Professional Consultant-Style */}
       {analysisResult && (
         <div id="analysis-results" className="mt-8">
-          {/* Cost Estimate Section - ONLY THIS */}
-          <div className="bg-white rounded-lg shadow-md p-8">
-            <h2 className="text-2xl font-semibold text-emerald-800 mb-4">
-              Cost Estimation
-            </h2>
-
-            <div className="mb-6">
-              <div className="text-3xl font-bold text-emerald-600">
-                €{analysisResult.costEstimate.totalEstimatedCost.toLocaleString()}
-              </div>
-              <p className="text-gray-600 mt-2">
-                {analysisResult.costEstimate.explanation}
-              </p>
-            </div>
-
-            <div className="space-y-4">
-              <h3 className="text-lg font-semibold text-gray-800">Cost Breakdown</h3>
-              {analysisResult.costEstimate.breakdown.map((item, index) => (
-                <div key={index} className="flex justify-between items-start p-4 bg-gray-50 rounded-lg">
-                  <div className="flex-1">
-                    <div className="font-semibold text-gray-800">{item.category}</div>
-                    <div className="text-sm text-gray-600">{item.description}</div>
-                  </div>
-                  <div className="text-lg font-semibold text-emerald-600">
-                    €{item.cost.toLocaleString()}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Three Action Buttons */}
-            <div className="mt-8 pt-6 border-t border-gray-200">
-              <h3 className="text-xl font-semibold text-gray-800 mb-4">What would you like to do next?</h3>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {/* Financing Options Button */}
-                <button
-                  onClick={handleGetFinancingOptions}
-                  disabled={isLoadingFinancing}
-                  className="flex flex-col items-center p-6 border-2 border-emerald-600 rounded-lg hover:bg-emerald-50 transition disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <div className="text-4xl mb-3">💰</div>
-                  <h4 className="font-semibold text-emerald-800 mb-2">Get Financing Options</h4>
-                  <p className="text-sm text-gray-600 text-center">
-                    {isLoadingFinancing ? 'Analyzing...' : 'Explore loans, grants, and subsidies'}
-                  </p>
-                </button>
-
-                {/* Generate Image Button */}
-                <button
-                  onClick={handleGenerateImage}
-                  disabled={isLoadingImage}
-                  className="flex flex-col items-center p-6 border-2 border-blue-600 rounded-lg hover:bg-blue-50 transition disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <div className="text-4xl mb-3">🖼️</div>
-                  <h4 className="font-semibold text-blue-800 mb-2">Generate Image</h4>
-                  <p className="text-sm text-gray-600 text-center">
-                    {isLoadingImage ? 'Generating...' : 'Visualize your renovation'}
-                  </p>
-                </button>
-
-                {/* Find Contractor Button */}
-                <button
-                  onClick={handleFindContractor}
-                  className="flex flex-col items-center p-6 border-2 border-purple-600 rounded-lg hover:bg-purple-50 transition"
-                >
-                  <div className="text-4xl mb-3">👷</div>
-                  <h4 className="font-semibold text-purple-800 mb-2">Find Contractors</h4>
-                  <p className="text-sm text-gray-600 text-center">
-                    Go to contractor matching
-                  </p>
-                </button>
-              </div>
-            </div>
-          </div>
+          <CostEstimationResults
+            costEstimate={analysisResult.costEstimate}
+            isMultimodal={costEstimateData?._multimodal || false}
+            filesAnalyzed={costEstimateData?._filesAnalyzed || 0}
+            onGetFinancingOptions={handleGetFinancingOptions}
+            onGenerateImage={handleGenerateImage}
+            onFindContractor={handleFindContractor}
+            isLoadingFinancing={isLoadingFinancing}
+            isLoadingImage={isLoadingImage}
+            saveSuccess={saveSuccess}
+            savedResultId={savedResultId}
+          />
         </div>
       )}
 

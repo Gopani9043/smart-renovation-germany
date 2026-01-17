@@ -1,5 +1,6 @@
 import os
 import json
+import time
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, List
 import google.generativeai as genai
@@ -14,31 +15,71 @@ class GeminiService:
     def __init__(self):
         """Initialize the Gemini service with API key"""
         api_key = os.getenv('GEMINI_API_KEY')
-        
+
         if not api_key:
             api_key = settings.GEMINI_API_KEY
         if not api_key:
             raise ValueError("GEMINI_API_KEY environment variable not set")
         genai.configure(api_key=api_key)
-        # Using gemini-2.0-flash (same as chatbot)
-        self.model = genai.GenerativeModel('gemini-2.0-flash')
+        # Using gemini-2.5-flash for Planning module
+        self.model = genai.GenerativeModel('gemini-2.5-flash')
 
     def generate_next_question(self, current_answers: Dict[str, Any]) -> Dict[str, Any]:
         """
         Generate the next contextual question based on current answers
         """
-        try:
-            prompt = self._build_question_generation_prompt(current_answers)
-            response = self.model.generate_content(prompt)
-            return self._parse_json_response(response.text)
-        except Exception as e:
-            print(f"Question generation failed: {e}")
-            return {
-                "question_text": "Are there any other specific details about the property you would like to add?",
-                "explanation": "We want to ensure we cover all bases.",
-                "input_type": "text",
-                "options": []
-            }
+        max_retries = 3
+        prompt = self._build_question_generation_prompt(current_answers)
+
+        for attempt in range(max_retries):
+            try:
+                if attempt > 0:
+                    wait_time = 2 ** attempt
+                    print(f"[RETRY {attempt}/{max_retries}] Waiting {wait_time}s before retry...")
+                    time.sleep(wait_time)
+
+                print(f"[Attempt {attempt + 1}/{max_retries}] Generating next question...")
+                response = self.model.generate_content(prompt)
+                return self._parse_json_response(response.text)
+
+            except Exception as e:
+                error_str = str(e).lower()
+                print(f"[EXCEPTION - Attempt {attempt + 1}/{max_retries}]: {e}")
+
+                # Check if it's a quota/rate limit error
+                if "429" in error_str or "quota" in error_str or "rate" in error_str:
+                    if attempt < max_retries - 1:
+                        wait_time = 10 * (attempt + 1)
+                        print(f"[RATE LIMIT] Waiting {wait_time}s before retry...")
+                        time.sleep(wait_time - (2 ** attempt))
+                    else:
+                        # Return fallback question with quota error info
+                        print("[QUOTA EXCEEDED] Returning fallback question")
+                        return {
+                            "question_text": "Are there any other specific details about the property you would like to add?",
+                            "explanation": "We want to ensure we cover all bases.",
+                            "input_type": "text",
+                            "options": [],
+                            "error": "API quota exceeded. Your response will still be processed."
+                        }
+
+                # If this is the last attempt
+                if attempt == max_retries - 1:
+                    print(f"Question generation failed after {max_retries} attempts: {e}")
+                    return {
+                        "question_text": "Are there any other specific details about the property you would like to add?",
+                        "explanation": "We want to ensure we cover all bases.",
+                        "input_type": "text",
+                        "options": []
+                    }
+
+        # Fallback (should never reach here)
+        return {
+            "question_text": "Are there any other specific details about the property you would like to add?",
+            "explanation": "We want to ensure we cover all bases.",
+            "input_type": "text",
+            "options": []
+        }
 
     def generate_renovation_plan(
         self,
@@ -51,49 +92,96 @@ class GeminiService:
         **kwargs
     ) -> dict:
         """
-        Generate a comprehensive renovation plan using Gemini AI, 
+        Generate a comprehensive renovation plan using Gemini AI,
         incorporating both static and dynamic context.
         """
-        try:
-            context = dynamic_context if dynamic_context else {}
-            
-            context.update({
-                "building_type": building_type,
-                "budget": budget,
-                "location": location,
-                "building_size": building_size,
-                "renovation_goals": renovation_goals,
-                **kwargs
-            })
+        max_retries = 3
+        last_error = None
 
-            prompt = self._build_renovation_prompt_dynamic(context)
-            
-            response = self.model.generate_content(prompt)
-            
-            plan_data = self._parse_json_response(response.text)
-            print('Plan data parsed successfully.', plan_data)
-            
-            return {
-                'success': True,
-                'plan': plan_data,
-                'building_type': building_type,
-                'budget': budget,
-                'location': location,
-                'error': None,
-                'generated_at': datetime.now().isoformat()
-            }
-            
-        except Exception as e:
-            print(f"Plan generation failed: {e}")
-            return {
-                'success': False,
-                'plan': None,
-                'building_type': building_type,
-                'budget': budget,
-                'location': location,
-                'error': str(e),
-                'generated_at': datetime.now().isoformat()
-            }
+        context = dynamic_context if dynamic_context else {}
+        context.update({
+            "building_type": building_type,
+            "budget": budget,
+            "location": location,
+            "building_size": building_size,
+            "renovation_goals": renovation_goals,
+            **kwargs
+        })
+
+        prompt = self._build_renovation_prompt_dynamic(context)
+
+        for attempt in range(max_retries):
+            try:
+                if attempt > 0:
+                    # Exponential backoff: 2^attempt seconds (2s, 4s, 8s)
+                    wait_time = 2 ** attempt
+                    print(f"[RETRY {attempt}/{max_retries}] Waiting {wait_time}s before retry...")
+                    time.sleep(wait_time)
+
+                print(f"[Attempt {attempt + 1}/{max_retries}] Generating renovation plan...")
+                response = self.model.generate_content(prompt)
+
+                plan_data = self._parse_json_response(response.text)
+                print('Plan data parsed successfully.')
+
+                return {
+                    'success': True,
+                    'plan': plan_data,
+                    'building_type': building_type,
+                    'budget': budget,
+                    'location': location,
+                    'error': None,
+                    'generated_at': datetime.now().isoformat()
+                }
+
+            except Exception as e:
+                last_error = str(e)
+                error_str = str(e).lower()
+
+                print(f"[EXCEPTION - Attempt {attempt + 1}/{max_retries}]")
+                print(f"Error: {e}")
+
+                # Check if it's a quota/rate limit error
+                if "429" in error_str or "quota" in error_str or "rate" in error_str:
+                    if attempt < max_retries - 1:
+                        wait_time = 10 * (attempt + 1)  # Wait longer for rate limits (10s, 20s, 30s)
+                        print(f"[RATE LIMIT] Waiting {wait_time}s before retry...")
+                        time.sleep(wait_time - (2 ** attempt))  # Subtract already-planned wait
+                    else:
+                        # Final attempt failed - return user-friendly error
+                        return {
+                            'success': False,
+                            'plan': None,
+                            'building_type': building_type,
+                            'budget': budget,
+                            'location': location,
+                            'error': 'API quota exceeded. Please try again in a few minutes or upgrade your Gemini API plan at https://ai.google.dev',
+                            'error_type': 'QUOTA_EXCEEDED',
+                            'generated_at': datetime.now().isoformat()
+                        }
+
+                # If this is the last attempt and not a quota error
+                if attempt == max_retries - 1:
+                    return {
+                        'success': False,
+                        'plan': None,
+                        'building_type': building_type,
+                        'budget': budget,
+                        'location': location,
+                        'error': f'Failed to generate plan after {max_retries} attempts: {last_error}',
+                        'generated_at': datetime.now().isoformat()
+                    }
+
+        # Should never reach here
+        return {
+            'success': False,
+            'plan': None,
+            'building_type': building_type,
+            'budget': budget,
+            'location': location,
+            'error': f'Unexpected error: {last_error}',
+            'generated_at': datetime.now().isoformat()
+        }
     
     def _build_question_generation_prompt(self, current_answers: Dict[str, Any]) -> str:
         return f"""

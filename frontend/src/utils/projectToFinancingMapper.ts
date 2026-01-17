@@ -4,7 +4,7 @@
  */
 
 import { Project } from '../services/projects';
-import { FormData } from '../types/financing.types';
+import { FinancingFormData } from '../types/financing.types';
 import { DEFAULT_FORM_DATA } from '../constants/financing.constants';
 
 /**
@@ -17,15 +17,15 @@ const mapProjectType = (projectType: string): string => {
 };
 
 /**
- * Main function to map Project to Financing FormData
+ * Main function to map Project to Financing FinancingFormData
  * Pre-fills fields that match between Project and Financing questionnaire
  *
  * @param project - The selected project from Home page
- * @returns FormData with pre-filled values from project
+ * @returns FinancingFormData with pre-filled values from project
  */
-export const mapProjectToFinancingForm = (project: Project): FormData => {
+export const mapProjectToFinancingForm = (project: Project): FinancingFormData => {
   // Start with default form data
-  const formData: FormData = { ...DEFAULT_FORM_DATA };
+  const formData: FinancingFormData = { ...DEFAULT_FORM_DATA };
 
   // Map project fields to financing form fields
   if (project.project_type) {

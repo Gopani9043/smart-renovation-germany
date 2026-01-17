@@ -77,4 +77,8 @@ vertex-ai-credentials.json
 .DS_Store
 Thumbs.db
 
+# --- Temp Files ---
+tmpclaude-*-cwd
+nul
+
 

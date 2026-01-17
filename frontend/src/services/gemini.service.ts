@@ -5,7 +5,7 @@
  * @module services/gemini.service
  */
 
-import { CostEstimateResponse, FormData } from '../types/financing.types';
+import { CostEstimateResponse, FinancingFormData } from '../types/financing.types';
 
 class GeminiService {
   private readonly backendUrl: string;
@@ -19,7 +19,7 @@ class GeminiService {
    * @param formData - User's renovation project data
    * @returns Cost estimate with breakdown (includes _originalPrompt and _formData)
    */
-  public async generateCostEstimate(formData: FormData): Promise<CostEstimateResponse> {
+  public async generateCostEstimate(formData: FinancingFormData): Promise<CostEstimateResponse> {
     const apiUrl = `${this.backendUrl}/financing/cost-estimate/`;
 
     console.log('[Gemini Service] Calling backend API for cost estimation');
@@ -72,7 +72,7 @@ class GeminiService {
   public async generateFinancingOptions(
     originalPrompt: string,
     costEstimate: any,
-    formData: FormData
+    formData: FinancingFormData
   ): Promise<any> {
     const apiUrl = `${this.backendUrl}/financing/financing-options/`;
 
@@ -121,11 +121,13 @@ class GeminiService {
   public async generateImageDescription(
     originalPrompt: string,
     costEstimate: any,
-    formData: FormData
+    formData: FinancingFormData,
+    uploadedImages?: any[]
   ): Promise<any> {
     const apiUrl = `${this.backendUrl}/financing/image-generation/`;
 
     console.log('[Gemini Service] Calling backend API for image generation');
+    console.log('[Gemini Service] Uploaded images:', uploadedImages?.length || 0);
 
     const response = await fetch(apiUrl, {
       method: 'POST',
@@ -135,7 +137,8 @@ class GeminiService {
       body: JSON.stringify({
         original_prompt: originalPrompt,
         cost_estimate: costEstimate,
-        form_data: formData
+        form_data: formData,
+        uploaded_images: uploadedImages || []
       })
     });
 
