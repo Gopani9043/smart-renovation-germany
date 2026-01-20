@@ -1,9 +1,10 @@
 import Heading from "../../components/Heading/Heading";
 import React, { useState, useEffect } from "react";
 import Text from "../../components/Text/Text";
-import { X, CheckCircle2, Loader2 } from "lucide-react";
+import { X, CheckCircle2, Loader2, Camera, MessageSquare, Sparkles } from "lucide-react";
 import FinancingAssistant from "../../components/FinancingAssistant/FinancingAssistant";
 import CostEstimationResults from "../../components/CostEstimationResults";
+import AssessmentWizard, { AssessmentWizardResult } from "../../components/AssessmentWizard/AssessmentWizard";
 import { useNavigate } from "react-router-dom";
 
 // Import ProjectContext to access selected project
@@ -81,6 +82,14 @@ const Financing: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [savedResultId, setSavedResultId] = useState<number | null>(null);
+
+  // Smart Assessment Wizard state
+  const [showSmartWizard, setShowSmartWizard] = useState(false);
+  const [analysisMethod, setAnalysisMethod] = useState<'smart' | 'questions' | null>(null);
+
+  // Store photo analysis and user answers from Smart Photo Analysis for financing options
+  const [smartPhotoAnalysis, setSmartPhotoAnalysis] = useState<any>(null);
+  const [smartUserAnswers, setSmartUserAnswers] = useState<Record<string, any> | null>(null);
 
   // Auto-fill form from selected project or planning data on component mount
   useEffect(() => {
@@ -413,38 +422,66 @@ const Financing: React.FC = () => {
     }
   };
 
-  // Handle Get Financing Options button
+  // Handle Get Financing Options button - Comprehensive analysis with RAG
   const handleGetFinancingOptions = async () => {
     try {
       setIsLoadingFinancing(true);
 
       console.log('='.repeat(80));
-      console.log('FRONTEND: Getting financing options');
+      console.log('FRONTEND: Getting COMPREHENSIVE financing options');
       console.log('='.repeat(80));
-      console.log('Original Prompt Length:', originalPrompt.length);
+      console.log('Original Prompt Length:', originalPrompt?.length || 0);
       console.log('Cost Estimate Data:', costEstimateData);
       console.log('Form Data:', formData);
+      console.log('Smart Photo Analysis Available:', !!smartPhotoAnalysis);
+      console.log('Smart User Answers Available:', !!smartUserAnswers);
+      if (smartUserAnswers) {
+        console.log('User Answers Count:', Object.keys(smartUserAnswers).length);
+      }
 
-      // Validate we have the required data
-      if (!originalPrompt || !costEstimateData) {
-        throw new Error('Missing required data. Please analyze budget first.');
+      // Validate we have the required data - provide helpful error messages
+      if (!costEstimateData) {
+        throw new Error('No cost estimate data available. Please complete the cost analysis first.');
+      }
+
+      // If originalPrompt is missing, create a basic one from costEstimateData
+      let promptToUse = originalPrompt;
+      if (!promptToUse && costEstimateData._originalPrompt) {
+        promptToUse = costEstimateData._originalPrompt;
+        console.log('Using _originalPrompt from costEstimateData');
+      }
+      if (!promptToUse) {
+        // Build a basic prompt from form data for fallback
+        promptToUse = `${formData.renovationType || 'general'} renovation cost estimation for German market 2026`;
+        console.log('Using fallback prompt:', promptToUse);
       }
 
       // Extract clean cost estimate without internal fields
       const { _originalPrompt, _formData, ...cleanCostEstimate } = costEstimateData!;
 
       console.log('Clean Cost Estimate:', cleanCostEstimate);
+      console.log('Passing to backend:');
+      console.log('  - Photo Analysis:', smartPhotoAnalysis ? 'Yes' : 'No');
+      console.log('  - User Answers:', smartUserAnswers ? `Yes (${Object.keys(smartUserAnswers).length} answers)` : 'No');
       console.log('='.repeat(80));
 
+      // Call comprehensive financing options with photo analysis and user answers
       const result = await geminiService.generateFinancingOptions(
-        originalPrompt,
+        promptToUse,
         cleanCostEstimate,
-        formData
+        formData,
+        smartPhotoAnalysis || undefined,  // Pass photo analysis from Smart Photo Analysis
+        smartUserAnswers || undefined     // Pass user's answers to 15 budget questions
       );
 
       console.log('='.repeat(80));
-      console.log('FRONTEND: Financing options received');
-      console.log(JSON.stringify(result, null, 2));
+      console.log('FRONTEND: Comprehensive financing options received');
+      console.log('Sections:', Object.keys(result));
+      console.log('Recommendations:', result.recommendations?.length || 0);
+      console.log('Has Eligibility Matrix:', !!result.eligibilityMatrix);
+      console.log('Has Comparison Table:', !!result.comparisonTable);
+      console.log('Has Action Plan:', !!result.actionPlan);
+      console.log('Has Tax Benefits:', !!result.taxBenefits);
       console.log('='.repeat(80));
 
       setFinancingOptions(result);
@@ -688,7 +725,11 @@ const Financing: React.FC = () => {
             </label>
             <select
               value={formData.renovationType}
-              onChange={(e) => handleInputChange('renovationType', e.target.value)}
+              onChange={(e) => {
+                handleInputChange('renovationType', e.target.value);
+                // Reset analysis method when renovation type changes
+                setAnalysisMethod(null);
+              }}
               className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition"
             >
               <option value="">Select renovation type...</option>
@@ -698,82 +739,98 @@ const Financing: React.FC = () => {
             </select>
           </div>
 
-          {/* Multimodal AI: Upload Images/Videos */}
-          <div className="border-2 border-dashed border-emerald-300 rounded-lg p-6 bg-emerald-50">
-            <div className="flex items-start gap-3 mb-4">
-              <div className="text-3xl">🎥📷</div>
-              <div className="flex-1">
-                <h3 className="text-lg font-semibold text-emerald-800 mb-1">
-                  Add Photos or Videos (Optional)
-                </h3>
-                <p className="text-sm text-gray-600">
-                  Upload images or videos of your space for more accurate AI analysis. Our modern multimodal AI can understand visual context to provide better cost estimates and recommendations.
-                </p>
-              </div>
-            </div>
+          {/* Analysis Method Selection - Show only when renovation type is selected */}
+          {formData.renovationType && !analysisMethod && (
+            <div className="mt-8">
+              <h3 className="text-lg font-semibold text-gray-800 mb-4">
+                Choose Your Analysis Method
+              </h3>
+              <div className="grid md:grid-cols-2 gap-4">
+                {/* Smart Photo Analysis - RECOMMENDED */}
+                <button
+                  onClick={() => {
+                    setAnalysisMethod('smart');
+                    setShowSmartWizard(true);
+                  }}
+                  className="relative p-6 border-2 border-emerald-500 rounded-xl bg-gradient-to-br from-emerald-50 to-white hover:from-emerald-100 hover:to-emerald-50 transition-all duration-300 text-left group shadow-lg hover:shadow-xl"
+                >
+                  {/* Recommended Badge */}
+                  <div className="absolute -top-3 left-4 px-3 py-1 bg-emerald-600 text-white text-xs font-bold rounded-full flex items-center gap-1">
+                    <Sparkles className="w-3 h-3" />
+                    RECOMMENDED
+                  </div>
 
-            {/* File Upload Input */}
-            <div className="mb-4">
-              <label className="cursor-pointer">
-                <input
-                  type="file"
-                  multiple
-                  accept="image/*,video/*"
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
-                <div className="flex items-center justify-center gap-2 px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium transition">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                  </svg>
-                  Upload Images/Videos
-                </div>
-              </label>
-              <p className="text-xs text-gray-500 mt-2">
-                Supported: JPG, PNG, GIF, MP4, MOV, AVI (max 50MB per file)
-              </p>
-            </div>
-
-            {/* File Previews */}
-            {uploadPreviews.length > 0 && (
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                {uploadPreviews.map((preview, index) => (
-                  <div key={index} className="relative group">
-                    <div className="aspect-square rounded-lg overflow-hidden bg-gray-100 border-2 border-emerald-200">
-                      {preview.type === 'image' ? (
-                        <img
-                          src={preview.preview}
-                          alt={`Upload ${index + 1}`}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <video
-                          src={preview.preview}
-                          className="w-full h-full object-cover"
-                          controls={false}
-                        />
-                      )}
+                  <div className="flex items-start gap-4">
+                    <div className="p-3 bg-emerald-100 rounded-lg group-hover:bg-emerald-200 transition">
+                      <Camera className="w-8 h-8 text-emerald-600" />
                     </div>
-                    <button
-                      onClick={() => removeUploadedFile(index)}
-                      className="absolute top-2 right-2 bg-red-600 hover:bg-red-700 text-white rounded-full p-1.5 opacity-0 group-hover:opacity-100 transition-opacity"
-                      aria-label="Remove file"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                    <div className="absolute bottom-2 left-2 bg-black bg-opacity-70 text-white text-xs px-2 py-1 rounded">
-                      {preview.type === 'image' ? '📷 Image' : '🎥 Video'}
+                    <div className="flex-1">
+                      <h4 className="text-xl font-bold text-emerald-800 mb-2">
+                        Smart Photo Analysis
+                      </h4>
+                      <p className="text-sm text-gray-600 mb-3">
+                        Upload photos of your space and our AI will analyze them to ask smart, targeted questions specific to what it sees.
+                      </p>
+                      <ul className="space-y-1 text-sm text-gray-700">
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                          AI detects issues & features automatically
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                          Personalized questions based on your photos
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                          99% more accurate cost estimates
+                        </li>
+                      </ul>
                     </div>
                   </div>
-                ))}
+                </button>
+
+                {/* Questions-based Analysis */}
+                <button
+                  onClick={() => setAnalysisMethod('questions')}
+                  className="relative p-6 border-2 border-gray-300 rounded-xl bg-white hover:border-gray-400 hover:bg-gray-50 transition-all duration-300 text-left group"
+                >
+                  <div className="flex items-start gap-4">
+                    <div className="p-3 bg-gray-100 rounded-lg group-hover:bg-gray-200 transition">
+                      <MessageSquare className="w-8 h-8 text-gray-600" />
+                    </div>
+                    <div className="flex-1">
+                      <h4 className="text-xl font-bold text-gray-800 mb-2">
+                        Questions-based Analysis
+                      </h4>
+                      <p className="text-sm text-gray-600 mb-3">
+                        Answer our comprehensive questionnaire about your renovation needs without uploading photos.
+                      </p>
+                      <ul className="space-y-1 text-sm text-gray-700">
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-gray-400" />
+                          Standard question set
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-gray-400" />
+                          No photos required
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-gray-400" />
+                          Basic cost estimates
+                        </li>
+                      </ul>
+                    </div>
+                  </div>
+                </button>
               </div>
-            )}
-          </div>
+            </div>
+          )}
+
         </div>
       </div>
 
-      {/* Conditional Questions Based on Renovation Type */}
-      {currentQuestions && currentQuestions.length > 0 && (
+      {/* Conditional Questions Based on Renovation Type - Only for questions method */}
+      {analysisMethod === 'questions' && currentQuestions && currentQuestions.length > 0 && (
         <div className="bg-white rounded-lg shadow-md p-8 mt-6">
           <div className="mb-6">
             {/* Step Indicator */}
@@ -1052,8 +1109,8 @@ const Financing: React.FC = () => {
         </div>
       )}
 
-      {/* Analyze Budget Button - Show on Step 2 for bathroom, or immediately for other types */}
-      {formData.renovationType && (
+      {/* Analyze Budget Button - Show on Step 2 for bathroom, or immediately for other types (questions method only) */}
+      {analysisMethod === 'questions' && formData.renovationType && (
         (formData.renovationType === 'bathroom' && currentStep === 2) ||
         (formData.renovationType !== 'bathroom' && currentQuestions.length > 0)
       ) && (
@@ -1149,93 +1206,463 @@ const Financing: React.FC = () => {
         </div>
       )}
 
-      {/* Financing Options Results */}
+      {/* Comprehensive Financing Options Results */}
       {financingOptions && (
-        <div id="financing-options-results" className="mt-8 bg-white rounded-lg shadow-md p-8">
-          <h2 className="text-2xl font-semibold text-emerald-800 mb-4">
-            Financing Options & Recommendations
-          </h2>
+        <div id="financing-options-results" className="mt-8 space-y-6">
 
-          {financingOptions.summary && (
-            <div className="mb-6 p-4 bg-emerald-50 rounded-lg">
-              <p className="text-gray-700">{financingOptions.summary}</p>
+          {/* Executive Financing Summary */}
+          {financingOptions.financingSummary && (
+            <div className="bg-gradient-to-r from-emerald-50 to-teal-50 rounded-lg shadow-md p-8 border border-emerald-200">
+              <h2 className="text-2xl font-bold text-emerald-800 mb-4 flex items-center gap-2">
+                <span className="text-3xl">💰</span> Financing Summary
+              </h2>
+              <p className="text-gray-700 text-lg mb-4">{financingOptions.financingSummary.overview}</p>
+
+              <div className="grid md:grid-cols-3 gap-4 mb-4">
+                <div className="bg-white rounded-lg p-4 shadow-sm">
+                  <div className="text-sm text-gray-500">Total Financing Needed</div>
+                  <div className="text-2xl font-bold text-emerald-700">
+                    €{financingOptions.financingSummary.totalFinancingNeeded?.toLocaleString() || 'N/A'}
+                  </div>
+                </div>
+                <div className="bg-white rounded-lg p-4 shadow-sm">
+                  <div className="text-sm text-gray-500">Potential Savings</div>
+                  <div className="text-2xl font-bold text-green-600">
+                    €{financingOptions.financingSummary.potentialTotalSavings?.toLocaleString() || '0'}
+                  </div>
+                </div>
+                <div className="bg-white rounded-lg p-4 shadow-sm">
+                  <div className="text-sm text-gray-500">Recommended Strategy</div>
+                  <div className="text-sm font-medium text-gray-700">
+                    {financingOptions.financingSummary.recommendedStrategy || 'See recommendations below'}
+                  </div>
+                </div>
+              </div>
+
+              {financingOptions.financingSummary.keyEligibilityFactors && (
+                <div className="mt-4">
+                  <h4 className="font-semibold text-gray-700 mb-2">Key Eligibility Factors:</h4>
+                  <div className="flex flex-wrap gap-2">
+                    {financingOptions.financingSummary.keyEligibilityFactors.map((factor: string, i: number) => (
+                      <span key={i} className="px-3 py-1 bg-emerald-100 text-emerald-700 rounded-full text-sm">
+                        {factor}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {financingOptions.financingSummary.urgentConsiderations && financingOptions.financingSummary.urgentConsiderations.length > 0 && (
+                <div className="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-lg">
+                  <h4 className="font-semibold text-amber-800 mb-2">⚠️ Important Considerations:</h4>
+                  <ul className="list-disc list-inside text-sm text-amber-700">
+                    {financingOptions.financingSummary.urgentConsiderations.map((item: string, i: number) => (
+                      <li key={i}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
 
+          {/* Program Recommendations */}
           {financingOptions.recommendations && financingOptions.recommendations.length > 0 && (
-            <div className="space-y-6">
-              {financingOptions.recommendations.map((rec: any, index: number) => (
-                <div key={index} className="border border-gray-200 rounded-lg p-6">
-                  <div className="flex items-start justify-between mb-4">
-                    <h3 className="text-xl font-semibold text-gray-800">{rec.optionName}</h3>
-                    <span className={`px-3 py-1 rounded-full text-sm font-medium ${
-                      rec.type === 'grant' ? 'bg-green-100 text-green-800' :
-                      rec.type === 'subsidy' ? 'bg-blue-100 text-blue-800' :
-                      'bg-yellow-100 text-yellow-800'
+            <div className="bg-white rounded-lg shadow-md p-8">
+              <h2 className="text-2xl font-bold text-gray-800 mb-6 flex items-center gap-2">
+                <span className="text-3xl">🏦</span> Financing Program Recommendations
+                <span className="text-sm font-normal text-gray-500 ml-2">
+                  ({financingOptions.recommendations.length} programs)
+                </span>
+              </h2>
+
+              <div className="space-y-6">
+                {financingOptions.recommendations.map((rec: any, index: number) => (
+                  <div key={index} className="border border-gray-200 rounded-lg overflow-hidden">
+                    {/* Header */}
+                    <div className={`p-4 ${
+                      rec.type === 'grant' ? 'bg-green-50 border-b border-green-200' :
+                      rec.type === 'subsidy' ? 'bg-blue-50 border-b border-blue-200' :
+                      rec.type === 'tax_benefit' ? 'bg-purple-50 border-b border-purple-200' :
+                      'bg-yellow-50 border-b border-yellow-200'
                     }`}>
-                      {rec.type}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4 mb-4 text-sm">
-                    <div><span className="font-medium">Provider:</span> {rec.provider}</div>
-                    <div><span className="font-medium">Amount:</span> {rec.estimatedAmount}</div>
-                    {rec.interestRate && <div><span className="font-medium">Interest:</span> {rec.interestRate}</div>}
-                    {rec.term && <div><span className="font-medium">Term:</span> {rec.term}</div>}
-                  </div>
-
-                  {rec.recommendationReason && (
-                    <div className="mb-4 p-3 bg-blue-50 rounded">
-                      <p className="text-sm text-gray-700"><strong>Why recommended:</strong> {rec.recommendationReason}</p>
+                      <div className="flex items-start justify-between">
+                        <div>
+                          <div className="flex items-center gap-3">
+                            <span className={`px-3 py-1 rounded-full text-xs font-bold ${
+                              rec.type === 'grant' ? 'bg-green-500 text-white' :
+                              rec.type === 'subsidy' ? 'bg-blue-500 text-white' :
+                              rec.type === 'tax_benefit' ? 'bg-purple-500 text-white' :
+                              'bg-yellow-500 text-white'
+                            }`}>
+                              {rec.type?.toUpperCase()}
+                            </span>
+                            <span className="text-sm text-gray-500">{rec.provider}</span>
+                            {rec.programCode && (
+                              <span className="px-2 py-0.5 bg-gray-200 text-gray-700 rounded text-xs font-mono">
+                                {rec.programCode}
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="text-xl font-bold text-gray-800 mt-2">{rec.name || rec.optionName}</h3>
+                          {rec.nameEnglish && <p className="text-sm text-gray-500">{rec.nameEnglish}</p>}
+                        </div>
+                        <div className="text-right">
+                          <div className="text-sm text-gray-500">Match Score</div>
+                          <div className={`text-2xl font-bold ${
+                            rec.matchScore >= 80 ? 'text-green-600' :
+                            rec.matchScore >= 60 ? 'text-yellow-600' :
+                            'text-gray-600'
+                          }`}>
+                            {rec.matchScore || 'N/A'}%
+                          </div>
+                        </div>
+                      </div>
                     </div>
-                  )}
 
-                  <div className="grid md:grid-cols-2 gap-4 mb-4">
-                    {rec.pros && rec.pros.length > 0 && (
-                      <div>
-                        <h4 className="font-semibold text-green-700 mb-2">Pros:</h4>
-                        <ul className="list-disc list-inside text-sm space-y-1">
-                          {rec.pros.map((pro: string, i: number) => (
-                            <li key={i} className="text-gray-600">{pro}</li>
-                          ))}
-                        </ul>
+                    <div className="p-6">
+                      {/* Financial Details */}
+                      {rec.financialDetails && (
+                        <div className="mb-6">
+                          <h4 className="font-semibold text-gray-700 mb-3">Financial Details</h4>
+                          <div className="grid md:grid-cols-4 gap-4">
+                            <div className="bg-gray-50 rounded p-3">
+                              <div className="text-xs text-gray-500">Max Amount</div>
+                              <div className="font-bold text-gray-800">{rec.financialDetails.maxAmount}</div>
+                            </div>
+                            <div className="bg-emerald-50 rounded p-3">
+                              <div className="text-xs text-gray-500">Est. for Project</div>
+                              <div className="font-bold text-emerald-700">{rec.financialDetails.estimatedAmountForProject}</div>
+                            </div>
+                            <div className="bg-gray-50 rounded p-3">
+                              <div className="text-xs text-gray-500">Interest Rate</div>
+                              <div className="font-bold text-gray-800">{rec.financialDetails.interestRate || 'N/A'}</div>
+                            </div>
+                            <div className="bg-gray-50 rounded p-3">
+                              <div className="text-xs text-gray-500">Term</div>
+                              <div className="font-bold text-gray-800">{rec.financialDetails.term || 'N/A'}</div>
+                            </div>
+                          </div>
+                          {rec.financialDetails.repaymentBonus && (
+                            <div className="mt-2 p-2 bg-green-50 border border-green-200 rounded text-sm text-green-700">
+                              <strong>Tilgungszuschuss:</strong> {rec.financialDetails.repaymentBonus}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Eligibility Status */}
+                      {rec.eligibility && (
+                        <div className="mb-6">
+                          <h4 className="font-semibold text-gray-700 mb-3">Eligibility Status</h4>
+                          <div className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium mb-3 ${
+                            rec.eligibility.status === 'eligible' ? 'bg-green-100 text-green-800' :
+                            rec.eligibility.status === 'likely_eligible' ? 'bg-blue-100 text-blue-800' :
+                            rec.eligibility.status === 'needs_verification' ? 'bg-yellow-100 text-yellow-800' :
+                            'bg-red-100 text-red-800'
+                          }`}>
+                            {rec.eligibility.status === 'eligible' ? '✓ Eligible' :
+                             rec.eligibility.status === 'likely_eligible' ? '◐ Likely Eligible' :
+                             rec.eligibility.status === 'needs_verification' ? '? Needs Verification' :
+                             '✗ Not Eligible'}
+                          </div>
+                          {rec.eligibility.requirements && (
+                            <div className="space-y-2">
+                              {rec.eligibility.requirements.map((req: any, i: number) => (
+                                <div key={i} className="flex items-start gap-2 text-sm">
+                                  <span className={req.userMeets ? 'text-green-600' : 'text-amber-600'}>
+                                    {req.userMeets ? '✓' : '○'}
+                                  </span>
+                                  <span className="text-gray-700">{req.requirement}</span>
+                                  {req.notes && <span className="text-gray-500 text-xs">({req.notes})</span>}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Why Recommended */}
+                      {rec.recommendationReason && (
+                        <div className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                          <h4 className="font-semibold text-blue-800 mb-2">Why This is Recommended</h4>
+                          <p className="text-blue-700">{rec.recommendationReason}</p>
+                        </div>
+                      )}
+
+                      {/* Pros and Cons */}
+                      <div className="grid md:grid-cols-2 gap-4 mb-6">
+                        {rec.pros && rec.pros.length > 0 && (
+                          <div className="bg-green-50 rounded-lg p-4">
+                            <h4 className="font-semibold text-green-800 mb-2">✓ Advantages</h4>
+                            <ul className="space-y-1">
+                              {rec.pros.map((pro: string, i: number) => (
+                                <li key={i} className="text-sm text-green-700 flex items-start gap-2">
+                                  <span className="text-green-500">•</span> {pro}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        {rec.cons && rec.cons.length > 0 && (
+                          <div className="bg-red-50 rounded-lg p-4">
+                            <h4 className="font-semibold text-red-800 mb-2">✗ Limitations</h4>
+                            <ul className="space-y-1">
+                              {rec.cons.map((con: string, i: number) => (
+                                <li key={i} className="text-sm text-red-700 flex items-start gap-2">
+                                  <span className="text-red-500">•</span> {con}
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                       </div>
-                    )}
-                    {rec.cons && rec.cons.length > 0 && (
-                      <div>
-                        <h4 className="font-semibold text-red-700 mb-2">Cons:</h4>
-                        <ul className="list-disc list-inside text-sm space-y-1">
-                          {rec.cons.map((con: string, i: number) => (
-                            <li key={i} className="text-gray-600">{con}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
+
+                      {/* Application Process */}
+                      {rec.applicationProcess && (
+                        <div className="mb-4">
+                          <h4 className="font-semibold text-gray-700 mb-3">Application Process</h4>
+                          {rec.applicationProcess.criticalNote && (
+                            <div className="mb-3 p-3 bg-red-50 border border-red-200 rounded text-sm text-red-700">
+                              <strong>⚠️ Critical:</strong> {rec.applicationProcess.criticalNote}
+                            </div>
+                          )}
+                          <div className="space-y-2">
+                            {rec.applicationProcess.steps?.map((step: any, i: number) => (
+                              <div key={i} className="flex items-start gap-3 text-sm">
+                                <span className="flex-shrink-0 w-6 h-6 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center text-xs font-bold">
+                                  {step.step || i + 1}
+                                </span>
+                                <div>
+                                  <span className="text-gray-800">{step.action || step}</span>
+                                  {step.duration && <span className="text-gray-500 ml-2">({step.duration})</span>}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          {rec.applicationProcess.applicationUrl && (
+                            <a
+                              href={rec.applicationProcess.applicationUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-2 mt-3 px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm hover:bg-emerald-700 transition"
+                            >
+                              Apply Now →
+                            </a>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Cost Benefit */}
+                      {rec.costBenefit && (
+                        <div className="p-4 bg-gradient-to-r from-green-50 to-emerald-50 rounded-lg border border-green-200">
+                          <h4 className="font-semibold text-green-800 mb-2">💵 Cost-Benefit Analysis</h4>
+                          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+                            <div>
+                              <div className="text-gray-500">Total Benefit</div>
+                              <div className="font-bold text-green-700">{rec.costBenefit.totalBenefit}</div>
+                            </div>
+                            <div>
+                              <div className="text-gray-500">vs Standard Loan</div>
+                              <div className="font-bold text-green-700">{rec.costBenefit.savingsVsStandardLoan}</div>
+                            </div>
+                            <div>
+                              <div className="text-gray-500">Cost Reduction</div>
+                              <div className="font-bold text-green-700">{rec.costBenefit.effectiveCostReduction}</div>
+                            </div>
+                            <div>
+                              <div className="text-gray-500">Break-even</div>
+                              <div className="font-bold text-gray-700">{rec.costBenefit.breakEvenMonths} months</div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
+                ))}
+              </div>
+            </div>
+          )}
 
-                  {rec.applicationSteps && rec.applicationSteps.length > 0 && (
+          {/* Optimal Strategy */}
+          {financingOptions.optimalStrategy && (
+            <div className="bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg shadow-md p-8 border border-indigo-200">
+              <h2 className="text-2xl font-bold text-indigo-800 mb-4 flex items-center gap-2">
+                <span className="text-3xl">🎯</span> Optimal Financing Strategy
+              </h2>
+              <p className="text-gray-700 mb-4">{financingOptions.optimalStrategy.strategyExplanation}</p>
+
+              <div className="grid md:grid-cols-2 gap-4 mb-4">
+                <div className="bg-white rounded-lg p-4">
+                  <h4 className="font-semibold text-gray-700 mb-2">Recommended Combination</h4>
+                  <div className="flex flex-wrap gap-2">
+                    {financingOptions.optimalStrategy.recommendedCombination?.map((prog: string, i: number) => (
+                      <span key={i} className="px-3 py-1 bg-indigo-100 text-indigo-700 rounded-full text-sm">
+                        {prog}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className="bg-white rounded-lg p-4">
+                  <h4 className="font-semibold text-gray-700 mb-2">Total Combined Benefit</h4>
+                  <div className="text-2xl font-bold text-green-600">
+                    {financingOptions.optimalStrategy.totalCombinedBenefit}
+                  </div>
+                </div>
+              </div>
+
+              {financingOptions.optimalStrategy.applicationOrder && (
+                <div className="bg-white rounded-lg p-4">
+                  <h4 className="font-semibold text-gray-700 mb-2">Application Order</h4>
+                  <ol className="list-decimal list-inside space-y-1 text-sm text-gray-600">
+                    {financingOptions.optimalStrategy.applicationOrder.map((order: string, i: number) => (
+                      <li key={i}>{order}</li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tax Benefits */}
+          {financingOptions.taxBenefits && (
+            <div className="bg-white rounded-lg shadow-md p-8">
+              <h2 className="text-2xl font-bold text-purple-800 mb-4 flex items-center gap-2">
+                <span className="text-3xl">📋</span> Tax Benefits
+              </h2>
+
+              {financingOptions.taxBenefits.handwerkerleistungen && (
+                <div className="mb-4 p-4 bg-purple-50 rounded-lg">
+                  <h4 className="font-semibold text-purple-800 mb-2">Handwerkerleistungen (§35a EStG)</h4>
+                  <div className="grid md:grid-cols-2 gap-4 text-sm">
                     <div>
-                      <h4 className="font-semibold text-gray-800 mb-2">Application Steps:</h4>
-                      <ol className="list-decimal list-inside text-sm space-y-1">
-                        {rec.applicationSteps.map((step: string, i: number) => (
-                          <li key={i} className="text-gray-600">{step}</li>
-                        ))}
-                      </ol>
+                      <span className="text-gray-500">Maximum Deduction:</span>
+                      <span className="ml-2 font-medium">{financingOptions.taxBenefits.handwerkerleistungen.maxDeduction}</span>
+                    </div>
+                    <div>
+                      <span className="text-gray-500">Estimated Benefit:</span>
+                      <span className="ml-2 font-bold text-green-600">{financingOptions.taxBenefits.handwerkerleistungen.estimatedBenefit}</span>
+                    </div>
+                  </div>
+                  {financingOptions.taxBenefits.handwerkerleistungen.requirements && (
+                    <div className="mt-2">
+                      <span className="text-sm text-gray-500">Requirements: </span>
+                      <span className="text-sm text-gray-700">{financingOptions.taxBenefits.handwerkerleistungen.requirements.join(', ')}</span>
                     </div>
                   )}
                 </div>
-              ))}
+              )}
+
+              {financingOptions.taxBenefits.totalTaxSavings && (
+                <div className="mt-4 p-4 bg-green-50 border border-green-200 rounded-lg">
+                  <div className="text-sm text-gray-500">Total Estimated Tax Savings</div>
+                  <div className="text-2xl font-bold text-green-600">{financingOptions.taxBenefits.totalTaxSavings}</div>
+                </div>
+              )}
             </div>
           )}
 
-          {financingOptions.nextSteps && financingOptions.nextSteps.length > 0 && (
-            <div className="mt-6 p-4 bg-yellow-50 rounded-lg">
-              <h4 className="font-semibold text-gray-800 mb-2">Next Steps:</h4>
-              <ul className="list-disc list-inside text-sm space-y-1">
-                {financingOptions.nextSteps.map((step: string, i: number) => (
-                  <li key={i} className="text-gray-700">{step}</li>
+          {/* Document Checklist */}
+          {financingOptions.documentChecklist && (
+            <div className="bg-white rounded-lg shadow-md p-8">
+              <h2 className="text-2xl font-bold text-gray-800 mb-4 flex items-center gap-2">
+                <span className="text-3xl">📄</span> Document Checklist
+              </h2>
+
+              <div className="grid md:grid-cols-2 gap-6">
+                {Object.entries(financingOptions.documentChecklist).map(([category, docs]: [string, any]) => (
+                  <div key={category} className="bg-gray-50 rounded-lg p-4">
+                    <h4 className="font-semibold text-gray-800 mb-3 capitalize">{category} Documents</h4>
+                    <ul className="space-y-2">
+                      {Array.isArray(docs) && docs.map((doc: any, i: number) => (
+                        <li key={i} className="flex items-start gap-2 text-sm">
+                          <input type="checkbox" className="mt-1 rounded" />
+                          <div>
+                            <span className="text-gray-800">{doc.document || doc}</span>
+                            {doc.required && <span className="text-red-500 ml-1">*</span>}
+                            {doc.notes && <div className="text-gray-500 text-xs">{doc.notes}</div>}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 ))}
-              </ul>
+              </div>
+            </div>
+          )}
+
+          {/* Action Plan */}
+          {financingOptions.actionPlan && (
+            <div className="bg-white rounded-lg shadow-md p-8">
+              <h2 className="text-2xl font-bold text-gray-800 mb-4 flex items-center gap-2">
+                <span className="text-3xl">📅</span> Action Plan & Timeline
+              </h2>
+
+              {financingOptions.actionPlan.immediate && financingOptions.actionPlan.immediate.length > 0 && (
+                <div className="mb-6">
+                  <h4 className="font-semibold text-red-700 mb-3">🔴 Immediate Actions (This Week)</h4>
+                  <div className="space-y-2">
+                    {financingOptions.actionPlan.immediate.map((action: any, i: number) => (
+                      <div key={i} className="flex items-center gap-3 p-3 bg-red-50 border border-red-200 rounded-lg">
+                        <input type="checkbox" className="rounded" />
+                        <span className="text-gray-800">{action.action || action}</span>
+                        {action.priority === 'high' && <span className="px-2 py-0.5 bg-red-500 text-white text-xs rounded">HIGH</span>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {financingOptions.actionPlan.applicationTimeline && (
+                <div className="mt-6">
+                  <h4 className="font-semibold text-gray-700 mb-3">Application Timeline</h4>
+                  <div className="space-y-3">
+                    {financingOptions.actionPlan.applicationTimeline.map((week: any, i: number) => (
+                      <div key={i} className="flex items-start gap-4 p-3 bg-gray-50 rounded-lg">
+                        <div className="flex-shrink-0 w-24 font-medium text-emerald-700">{week.week}</div>
+                        <div className="flex-1">
+                          <ul className="list-disc list-inside text-sm text-gray-600">
+                            {week.activities?.map((activity: string, j: number) => (
+                              <li key={j}>{activity}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Next Steps */}
+          {financingOptions.nextSteps && financingOptions.nextSteps.length > 0 && (
+            <div className="bg-gradient-to-r from-amber-50 to-yellow-50 rounded-lg shadow-md p-8 border border-amber-200">
+              <h2 className="text-2xl font-bold text-amber-800 mb-4 flex items-center gap-2">
+                <span className="text-3xl">👉</span> Next Steps
+              </h2>
+              <div className="space-y-3">
+                {financingOptions.nextSteps.map((step: any, i: number) => (
+                  <div key={i} className="flex items-start gap-3 p-3 bg-white rounded-lg border border-amber-200">
+                    <span className="flex-shrink-0 w-8 h-8 bg-amber-500 text-white rounded-full flex items-center justify-center font-bold">
+                      {step.step || i + 1}
+                    </span>
+                    <div>
+                      <div className="font-medium text-gray-800">{step.action || step}</div>
+                      {step.deadline && <div className="text-sm text-gray-500">Deadline: {step.deadline}</div>}
+                      {step.details && <div className="text-sm text-gray-600 mt-1">{step.details}</div>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Metadata */}
+          {financingOptions.metadata && (
+            <div className="text-center text-sm text-gray-500 mt-4">
+              Analysis generated on {financingOptions.metadata.analysisDate} | Data version: {financingOptions.metadata.dataVersion}
+              <br />
+              {financingOptions.metadata.disclaimer}
             </div>
           )}
         </div>
@@ -1321,6 +1748,59 @@ const Financing: React.FC = () => {
           )}
         </div>
       )}
+
+      {/* Smart Assessment Wizard - Full screen wizard for photo-based analysis */}
+      <AssessmentWizard
+        renovationType={formData.renovationType}
+        isOpen={showSmartWizard}
+        onClose={() => {
+          setShowSmartWizard(false);
+          setAnalysisMethod(null);
+        }}
+        onComplete={(result, fullResult) => {
+          console.log('AssessmentWizard completed with result:', result);
+
+          // CRITICAL: Extract and store the original prompt for financing options
+          // The API response includes _originalPrompt which is needed for Get Financing Options
+          const originalPromptFromResult = result._originalPrompt || '';
+          if (originalPromptFromResult) {
+            setOriginalPrompt(originalPromptFromResult);
+            console.log('Set originalPrompt from Smart Photo Analysis result:', originalPromptFromResult.length, 'chars');
+          } else {
+            // If no original prompt in result, build a basic one from the form data
+            const basicPrompt = `${formData.renovationType || 'general'} renovation project in Germany`;
+            setOriginalPrompt(basicPrompt);
+            console.log('Set fallback originalPrompt:', basicPrompt);
+          }
+
+          // Store the cost estimate result
+          setCostEstimateData(result);
+          setAnalysisResult({
+            costEstimate: result,
+            recommendations: [],
+            summary: '',
+            nextSteps: []
+          });
+
+          // Store photo analysis and user answers for financing options
+          if (fullResult) {
+            console.log('Storing Smart Photo Analysis data for financing:', {
+              hasPhotoAnalysis: !!fullResult.photoAnalysis,
+              userAnswersCount: Object.keys(fullResult.userAnswers || {}).length,
+              photoConditionScore: fullResult.photoAnalysis?.photoAnalysis?.conditionScore
+            });
+            setSmartPhotoAnalysis(fullResult.photoAnalysis);
+            setSmartUserAnswers(fullResult.userAnswers);
+          }
+
+          setShowSmartWizard(false);
+
+          // Auto-save the result
+          setTimeout(() => {
+            autoSaveResult();
+          }, 500);
+        }}
+      />
 
       {/* AI Financing Assistant - Available on all pages */}
       <FinancingAssistant />

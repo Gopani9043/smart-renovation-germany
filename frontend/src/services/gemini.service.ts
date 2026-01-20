@@ -63,21 +63,34 @@ class GeminiService {
   }
 
   /**
-   * Generate financing options based on cost estimate
+   * Generate COMPREHENSIVE financing options based on:
+   * - Cost estimate data
+   * - Photo analysis results (from Smart Photo Analysis)
+   * - User's answers to 15 budget/financing questions
+   *
    * @param originalPrompt - Original prompt sent to Gemini
    * @param costEstimate - Cost estimate response from Gemini
    * @param formData - Original form data
-   * @returns Financing options
+   * @param photoAnalysis - Photo analysis results (optional)
+   * @param userAnswers - User's answers to budget questions (optional)
+   * @returns Comprehensive financing options with detailed recommendations
    */
   public async generateFinancingOptions(
     originalPrompt: string,
     costEstimate: any,
-    formData: FinancingFormData
+    formData: FinancingFormData,
+    photoAnalysis?: any,
+    userAnswers?: Record<string, any>
   ): Promise<any> {
     const apiUrl = `${this.backendUrl}/financing/financing-options/`;
 
-    console.log('[Gemini Service] Calling backend API for financing options');
+    console.log('[Gemini Service] Calling backend API for COMPREHENSIVE financing options');
     console.log('[Gemini Service] API URL:', apiUrl);
+    console.log('[Gemini Service] Photo Analysis available:', !!photoAnalysis);
+    console.log('[Gemini Service] User Answers available:', !!userAnswers);
+    if (userAnswers) {
+      console.log('[Gemini Service] User Answers count:', Object.keys(userAnswers).length);
+    }
 
     const response = await fetch(apiUrl, {
       method: 'POST',
@@ -87,7 +100,9 @@ class GeminiService {
       body: JSON.stringify({
         original_prompt: originalPrompt,
         cost_estimate: costEstimate,
-        form_data: formData
+        form_data: formData,
+        photo_analysis: photoAnalysis || null,
+        user_answers: userAnswers || null
       })
     });
 
@@ -110,7 +125,9 @@ class GeminiService {
     }
 
     const result = await response.json();
-    console.log('[Gemini Service] Financing options received:', JSON.stringify(result, null, 2));
+    console.log('[Gemini Service] Comprehensive financing options received');
+    console.log('[Gemini Service] Sections included:', Object.keys(result));
+    console.log('[Gemini Service] Recommendations count:', result.recommendations?.length || 0);
 
     return result;
   }

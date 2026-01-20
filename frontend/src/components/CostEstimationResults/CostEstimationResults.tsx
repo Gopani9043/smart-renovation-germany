@@ -31,7 +31,7 @@ const CostEstimationResults: React.FC<CostEstimationResultsProps> = ({
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set());
   // State for expanded subcategories within categories
   const [expandedSubcategories, setExpandedSubcategories] = useState<Set<string>>(new Set());
-  const [selectedTier, setSelectedTier] = useState<'standard' | 'premium' | 'luxury'>('premium');
+  const [selectedTier, setSelectedTier] = useState<'budget' | 'standard' | 'premium' | 'luxury'>('standard');
 
   // Toggle category expansion
   const toggleCategory = (category: string) => {
@@ -55,9 +55,10 @@ const CostEstimationResults: React.FC<CostEstimationResultsProps> = ({
     setExpandedSubcategories(newExpanded);
   };
 
-  // Calculate percentage share for progress bars
+  // Calculate percentage share for progress bars (based on selected tier's total)
   const getPercentageShare = (cost: number): number => {
-    return Math.round((cost / costEstimate.totalEstimatedCost) * 100);
+    const tierTotal = getTierDisplayCost();
+    return tierTotal > 0 ? Math.round((cost / tierTotal) * 100) : 0;
   };
 
   // Get subcategory icon based on name
@@ -81,6 +82,40 @@ const CostEstimationResults: React.FC<CostEstimationResultsProps> = ({
   const getTierDisplayCost = (): number => {
     const tierData = getCurrentTierData();
     return tierData?.totalCost || costEstimate.totalEstimatedCost;
+  };
+
+  // Get tier-specific breakdown (use tier's breakdown if available, otherwise scale proportionally)
+  const getTierBreakdown = (): CostBreakdownItem[] => {
+    const tierData = getCurrentTierData();
+
+    // If tier has its own breakdown, use it
+    if (tierData?.breakdown && tierData.breakdown.length > 0) {
+      return tierData.breakdown;
+    }
+
+    // Otherwise, scale the default breakdown proportionally
+    const tierCost = getTierDisplayCost();
+    const baseCost = costEstimate.totalEstimatedCost;
+
+    if (baseCost === 0 || tierCost === baseCost) {
+      return costEstimate.breakdown;
+    }
+
+    const scaleFactor = tierCost / baseCost;
+
+    return costEstimate.breakdown.map(item => ({
+      ...item,
+      cost: Math.round(item.cost * scaleFactor),
+      subcategories: item.subcategories?.map(sub => ({
+        ...sub,
+        subtotal: Math.round(sub.subtotal * scaleFactor),
+        items: sub.items.map(lineItem => ({
+          ...lineItem,
+          cost: Math.round(lineItem.cost * scaleFactor),
+          unitPrice: lineItem.unitPrice ? Math.round(lineItem.unitPrice * scaleFactor) : undefined
+        }))
+      }))
+    }));
   };
 
   // Format currency
@@ -345,7 +380,7 @@ const CostEstimationResults: React.FC<CostEstimationResultsProps> = ({
         </p>
 
         <div className="space-y-3">
-          {costEstimate.breakdown.map((item, index) => {
+          {getTierBreakdown().map((item, index) => {
             const percentage = getPercentageShare(item.cost);
             const isExpanded = expandedCategories.has(item.category);
             const hasSubcategories = item.subcategories && item.subcategories.length > 0;
@@ -429,10 +464,17 @@ const CostEstimationResults: React.FC<CostEstimationResultsProps> = ({
           <div className="flex justify-between items-center">
             <div>
               <div className="text-emerald-100 text-sm">Grand Total (incl. VAT 19%)</div>
-              <div className="text-lg font-medium">All categories combined</div>
+              <div className="text-lg font-medium">
+                All categories combined
+                {costEstimate.qualityTiers && costEstimate.qualityTiers.length > 0 && (
+                  <span className="ml-2 px-2 py-0.5 bg-emerald-500 rounded text-xs">
+                    {selectedTier.charAt(0).toUpperCase() + selectedTier.slice(1)} Quality
+                  </span>
+                )}
+              </div>
             </div>
             <div className="text-right">
-              <div className="text-3xl font-bold">{formatCurrency(costEstimate.totalEstimatedCost)} EUR</div>
+              <div className="text-3xl font-bold">{formatCurrency(getTierDisplayCost())} EUR</div>
             </div>
           </div>
         </div>

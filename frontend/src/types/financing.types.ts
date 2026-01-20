@@ -456,9 +456,10 @@ export interface FinancingInsight {
 
 // Quality tier estimate for comparison toggle
 export interface QualityTierEstimate {
-  tier: 'standard' | 'premium' | 'luxury';
+  tier: 'budget' | 'standard' | 'premium' | 'luxury';
   totalCost: number;
   highlights: string[];    // Key differences in this tier
+  breakdown?: CostBreakdownItem[];  // Tier-specific cost breakdown
 }
 
 // Executive summary for brief AI overview
@@ -502,6 +503,7 @@ export interface CostEstimateResponse extends CostEstimate {
   _ragMetadata?: any;           // Internal field: RAG metadata from backend
   _multimodal?: boolean;        // Internal field: whether multimodal AI was used
   _filesAnalyzed?: number;      // Internal field: number of files analyzed
+  _uploadedImages?: any[];      // Internal field: base64 encoded images for image generation
 }
 
 // ============================================================================

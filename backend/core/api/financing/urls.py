@@ -8,6 +8,7 @@ from .views import (
 	SaveFinancingResultView,
 	FinancingResultsListView,
 	FinancingResultDetailView,
+	SmartPhotoAnalysisView,
 )
 
 
@@ -17,6 +18,9 @@ urlpatterns = [
 	path("financing/financing-options/", FinancingOptionsView.as_view(), name="financing-options"),
 	path("financing/image-generation/", ImageGenerationView.as_view(), name="image-generation"),
 	path("financing/ai-chat/", AIChatView.as_view(), name="financing-ai-chat"),
+
+	# Smart Photo Analysis - Analyzes photos and generates dynamic questions
+	path("financing/smart-photo-analysis/", SmartPhotoAnalysisView.as_view(), name="smart-photo-analysis"),
 
 	# Saved Results endpoints
 	path("financing/results/save/", SaveFinancingResultView.as_view(), name="financing-save-result"),
