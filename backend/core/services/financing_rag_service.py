@@ -350,8 +350,8 @@ class FinancingRAGService:
             logger.error(f"[Financing RAG] Error retrieving documents: {e}")
             return []
 
-    def _build_search_query(self, form_data: Dict[str, Any]) -> str:
-        """Build intelligent search query based on form data"""
+    def _build_search_query(self, form_data: Dict[str, Any], planning_data: Dict[str, Any] = None) -> str:
+        """Build intelligent search query based on form data and planning data"""
         parts = []
 
         # Renovation type is most important
@@ -394,15 +394,61 @@ class FinancingRAGService:
         # Add financing keywords
         parts.append("KfW BAFA financing programs grants subsidies loans")
 
+        # INTEGRATION: Add planning data context to search query for more accurate retrieval
+        if planning_data:
+            project_plan = planning_data.get('projectPlan', {})
+            api_plan = planning_data.get('apiPlanData', {})
+
+            # Add building type for context
+            building_type = project_plan.get('buildingType', '')
+            if building_type:
+                parts.append(f"{building_type} building")
+
+            # Add location from planning if not already specified
+            bundesland = project_plan.get('bundesland', '')
+            if bundesland and not location:
+                parts.append(f"regional prices {bundesland}")
+
+            # Add goals for relevant financing programs
+            goals = project_plan.get('goals', [])
+            for goal in goals:
+                goal_lower = goal.lower()
+                if 'energy' in goal_lower or 'insulation' in goal_lower:
+                    parts.append("energy efficiency KfW BEG BAFA")
+                if 'solar' in goal_lower:
+                    parts.append("solar photovoltaic subsidy")
+                if 'heating' in goal_lower:
+                    parts.append("heat pump heating system subsidy")
+                if 'bathroom' in goal_lower:
+                    parts.append("bathroom renovation accessibility")
+                if 'kitchen' in goal_lower:
+                    parts.append("kitchen renovation appliances")
+
+            # Add financing preference
+            financing_pref = project_plan.get('financingPreference', '')
+            if financing_pref:
+                if 'loan' in financing_pref.lower():
+                    parts.append("renovation loan bank financing credit")
+                elif 'self' in financing_pref.lower():
+                    parts.append("savings tax deduction Handwerkerleistungen")
+
+            # Add timeline urgency if specified
+            timeline = project_plan.get('timeline', '')
+            if timeline and 'urgent' in timeline.lower():
+                parts.append("fast renovation quick turnaround")
+
+            logger.info(f"[Financing RAG] Planning data integrated into search query: budget={project_plan.get('budget')}, location={bundesland}")
+
         return " ".join(parts)
 
     def build_augmented_prompt(
         self,
         query: str,
         form_data: Dict[str, Any],
-        retrieved_docs: List[Document]
+        retrieved_docs: List[Document],
+        planning_data: Dict[str, Any] = None  # INTEGRATION: Planning data from Planning module
     ) -> str:
-        """Build comprehensive augmented prompt with retrieved context"""
+        """Build comprehensive augmented prompt with retrieved context and planning data"""
         # Build context from retrieved documents
         context_parts = []
         for i, doc in enumerate(retrieved_docs, 1):
@@ -418,7 +464,57 @@ class FinancingRAGService:
         quality_preference = form_data.get('qualityPreference', 'standard')
         bathroom_size = form_data.get('bathroomSize', 8)
 
+        # INTEGRATION: Build planning data context section
+        planning_context = ""
+        if planning_data:
+            project_plan = planning_data.get('projectPlan', {})
+            api_plan = planning_data.get('apiPlanData', {})
+
+            planning_context = f"""
+PLANNING MODULE DATA (Use this for MORE ACCURATE cost estimation):
+- Building Type: {project_plan.get('buildingType', 'Not specified')}
+- Building Size: {project_plan.get('buildingSize', 'Not specified')} sqm
+- Building Age: {project_plan.get('buildingAge', 'Not specified')}
+- Location (Bundesland): {project_plan.get('bundesland', 'Not specified')}
+- User Budget: {project_plan.get('budget', 'Not specified'):,} EUR
+- Financing Preference: {project_plan.get('financingPreference', 'Not specified')}
+- Timeline: {project_plan.get('timeline', 'Not specified')}
+- Renovation Goals: {', '.join(project_plan.get('goals', ['Not specified']))}
+"""
+            # Add generated plan phases if available
+            if api_plan and api_plan.get('plan'):
+                plan_data = api_plan.get('plan', {})
+                phases = plan_data.get('phases', [])
+                if phases:
+                    planning_context += f"\nGENERATED PLAN ({len(phases)} Phases):\n"
+                    for i, phase in enumerate(phases[:5], 1):  # Show first 5 phases
+                        phase_title = phase.get('phase_title', 'Unknown')
+                        cost_min = phase.get('cost_estimate_min', 0)
+                        cost_max = phase.get('cost_estimate_max', 0)
+                        planning_context += f"  {i}. {phase_title}: EUR {cost_min:,} - EUR {cost_max:,}\n"
+                    if len(phases) > 5:
+                        planning_context += f"  ... and {len(phases) - 5} more phases\n"
+
+                # Add permits if available
+                permits = plan_data.get('permits', [])
+                if permits:
+                    planning_context += f"\nREQUIRED PERMITS ({len(permits)}):\n"
+                    for permit in permits[:3]:
+                        planning_context += f"  - {permit.get('permit_name', 'Unknown')}\n"
+
+            planning_context += """
+IMPORTANT INSTRUCTIONS FOR PLANNING DATA:
+1. Use the USER BUDGET to calibrate your cost estimates - aim to be within this budget if realistic
+2. Use the BUILDING AGE to estimate additional costs (older buildings typically need more work)
+3. Use the LOCATION (Bundesland) for regional price adjustments
+4. Consider the FINANCING PREFERENCE when suggesting financing options
+5. Align your cost breakdown with the GENERATED PLAN phases if available
+6. If user budget seems unrealistic, provide honest feedback about expected costs
+"""
+            logger.info(f"[Financing RAG] Planning context added to prompt: budget={project_plan.get('budget')}, building_type={project_plan.get('buildingType')}")
+
         prompt = f"""You are an expert German home renovation cost estimator and financing advisor with access to 2026 market data.
+{planning_context}
 
 RETRIEVED KNOWLEDGE BASE (use this for accurate calculations):
 {context}
@@ -596,7 +692,8 @@ CRITICAL RULES:
         self,
         form_data: Dict[str, Any],
         use_cache: bool = True,
-        debug_mode: bool = False
+        debug_mode: bool = False,
+        planning_data: Dict[str, Any] = None  # INTEGRATION: Planning data from Planning module
     ) -> Dict[str, Any]:
         """
         Perform comprehensive RAG analysis for financing
@@ -605,6 +702,8 @@ CRITICAL RULES:
             form_data: User's renovation form data
             use_cache: Whether to use response caching
             debug_mode: Whether to include debug information
+            planning_data: Optional planning data from Planning module containing
+                          projectPlan (user inputs) and apiPlanData (generated plan)
 
         Returns:
             Dict containing cost estimate, financing recommendations, and metadata
@@ -621,8 +720,8 @@ CRITICAL RULES:
                     cached['metadata']['cached'] = True
                     return cached
 
-            # Build search query
-            query = self._build_search_query(form_data)
+            # Build search query with planning data integration
+            query = self._build_search_query(form_data, planning_data)
             logger.info(f"[Financing RAG] Search query: {query[:100]}...")
 
             # Retrieve relevant documents
@@ -632,8 +731,8 @@ CRITICAL RULES:
                 logger.warning("[Financing RAG] No relevant documents found, using fallback")
                 return self._generate_fallback_response(form_data)
 
-            # Build augmented prompt
-            prompt = self.build_augmented_prompt(query, form_data, relevant_docs)
+            # Build augmented prompt with planning data integration
+            prompt = self.build_augmented_prompt(query, form_data, relevant_docs, planning_data)
 
             # Generate response using Gemini
             logger.info("[Financing RAG] Generating AI response...")
@@ -650,7 +749,8 @@ CRITICAL RULES:
                 'backend': 'ChromaDB + Gemini',
                 'model': 'gemini-2.0-flash-exp',
                 'cached': False,
-                'timestamp': datetime.now().isoformat()
+                'timestamp': datetime.now().isoformat(),
+                'planning_data_integrated': planning_data is not None  # INTEGRATION: Track planning data usage
             }
 
             # Add debug information if requested
@@ -691,6 +791,7 @@ CRITICAL RULES:
         original_prompt: str,
         photo_analysis: Dict[str, Any] = None,
         user_answers: Dict[str, Any] = None,
+        planning_data: Dict[str, Any] = None,  # INTEGRATION: Planning data from Planning module
         use_cache: bool = False,
         debug_mode: bool = False
     ) -> Dict[str, Any]:
@@ -762,6 +863,28 @@ CRITICAL RULES:
                 if isinstance(energy_goals, list) and energy_goals and energy_goals != ['none']:
                     query += " energy efficiency BEG KfW 261 262"
 
+            # INTEGRATION: Add planning data context to query if available
+            if planning_data:
+                project_plan = planning_data.get('projectPlan', {})
+                # Add financing preference to query
+                financing_pref = project_plan.get('financingPreference', '')
+                if financing_pref:
+                    if 'loan' in financing_pref.lower():
+                        query += " renovation loan bank financing credit"
+                    elif 'self' in financing_pref.lower():
+                        query += " savings tax deduction Handwerkerleistungen"
+                # Add goals to query for relevant financing programs
+                goals = project_plan.get('goals', [])
+                for goal in goals:
+                    goal_lower = goal.lower()
+                    if 'energy' in goal_lower or 'insulation' in goal_lower:
+                        query += " KfW 261 262 BEG energy efficiency BAFA"
+                    if 'solar' in goal_lower:
+                        query += " BAFA solar subsidy photovoltaic"
+                    if 'heating' in goal_lower:
+                        query += " KfW heat pump heating system subsidy"
+                logger.info(f"[Financing Options RAG] Planning data integrated: budget={project_plan.get('budget')}, location={project_plan.get('bundesland')}")
+
             logger.info(f"[Financing Options RAG] Enhanced search query: {query[:150]}...")
 
             # Retrieve more documents for comprehensive analysis
@@ -774,12 +897,14 @@ CRITICAL RULES:
             logger.info(f"[Financing Options RAG] Retrieved {len(relevant_docs)} documents for analysis")
 
             # Build comprehensive financing-focused prompt
+            # INTEGRATION: Pass planning data to enhance the prompt
             prompt = self._build_financing_options_prompt(
                 form_data=form_data,
                 cost_estimate=cost_estimate,
                 retrieved_docs=relevant_docs,
                 photo_analysis=photo_analysis,
-                user_answers=user_answers
+                user_answers=user_answers,
+                planning_data=planning_data  # INTEGRATION: Include planning data
             )
 
             logger.info(f"[Financing Options RAG] Built comprehensive prompt ({len(prompt)} chars)")
@@ -902,7 +1027,8 @@ CRITICAL RULES:
         cost_estimate: Dict[str, Any],
         retrieved_docs: List[Document],
         photo_analysis: Dict[str, Any] = None,
-        user_answers: Dict[str, Any] = None
+        user_answers: Dict[str, Any] = None,
+        planning_data: Dict[str, Any] = None  # INTEGRATION: Planning data from Planning module
     ) -> str:
         """
         Build comprehensive prompt for detailed financing options generation.
@@ -912,6 +1038,7 @@ CRITICAL RULES:
         - Photo analysis insights (detected issues, conditions)
         - User's budget question answers (15 questions)
         - Cost estimation data
+        - Planning data from Planning module (if available)
         """
         # Build context from retrieved documents
         context_parts = []
@@ -928,6 +1055,114 @@ CRITICAL RULES:
         total_cost = cost_estimate.get('totalEstimatedCost', 0)
         location = form_data.get('propertyLocation', 'Germany')
         quality_level = cost_estimate.get('qualityLevel', 'standard')
+        estimated_duration = cost_estimate.get('estimatedDuration', 'Not specified')
+        contingency = cost_estimate.get('contingency', int(total_cost * 0.15))
+
+        # INTEGRATION: Extract detailed cost breakdown from cost estimate
+        cost_breakdown_details = ""
+        breakdown = cost_estimate.get('breakdown', [])
+        if breakdown:
+            cost_breakdown_details = "\n================================================================================\nDETAILED COST BREAKDOWN (from Cost Overview):\n================================================================================\n"
+            for category in breakdown:
+                cat_name = category.get('category', 'Unknown')
+                cat_cost = category.get('cost', 0)
+                cat_desc = category.get('description', '')
+                cost_breakdown_details += f"\n{cat_name}: €{cat_cost:,}\n"
+                cost_breakdown_details += f"  Description: {cat_desc}\n"
+                # Add subcategories if available
+                subcategories = category.get('subcategories', [])
+                for subcat in subcategories[:3]:  # Limit to first 3 subcategories
+                    sub_name = subcat.get('name', 'Unknown')
+                    sub_total = subcat.get('subtotal', 0)
+                    cost_breakdown_details += f"    - {sub_name}: €{sub_total:,}\n"
+                    # Add line items if available
+                    items = subcat.get('items', [])
+                    for item in items[:3]:  # Limit to first 3 items
+                        item_name = item.get('item', 'Unknown')
+                        item_cost = item.get('cost', 0)
+                        cost_breakdown_details += f"        * {item_name}: €{item_cost:,}\n"
+
+        # INTEGRATION: Extract quality tiers from cost estimate for financing options per tier
+        # There are 4 quality tiers: Budget, Standard, Premium, Luxury
+        quality_tiers_details = ""
+        quality_tiers = cost_estimate.get('qualityTiers', [])
+        if quality_tiers:
+            quality_tiers_details = "\n================================================================================\nQUALITY TIER OPTIONS (IMPORTANT - Provide financing for ALL 4 tiers):\n================================================================================\n"
+            for tier in quality_tiers:
+                tier_name = tier.get('tier', 'Unknown').upper()
+                tier_cost = tier.get('totalCost', 0)
+                tier_highlights = tier.get('highlights', [])
+                quality_tiers_details += f"\n{tier_name} TIER: €{tier_cost:,}\n"
+                quality_tiers_details += f"  Features included:\n"
+                for highlight in tier_highlights:
+                    quality_tiers_details += f"    - {highlight}\n"
+            quality_tiers_details += """
+CRITICAL INSTRUCTION:
+You MUST provide financing recommendations and calculations for ALL FOUR quality tiers:
+1. BUDGET tier - financing options, monthly payments, recommended programs
+2. STANDARD tier - financing options, monthly payments, recommended programs
+3. PREMIUM tier - financing options, monthly payments, recommended programs
+4. LUXURY tier - financing options, monthly payments, recommended programs
+
+Each tier must have complete financing details so users can compare all options.
+"""
+        else:
+            # Create estimated tiers if not provided (all 4 tiers)
+            budget_cost = int(total_cost * 0.5)
+            standard_cost = int(total_cost * 0.7)
+            premium_cost = total_cost
+            luxury_cost = int(total_cost * 1.5)
+            quality_tiers_details = f"""
+================================================================================
+QUALITY TIER OPTIONS (Estimated - Provide financing for ALL 4 tiers):
+================================================================================
+
+BUDGET TIER: €{budget_cost:,}
+  - Economy materials from hardware stores
+  - Basic fixtures and fittings
+  - Functional but minimal features
+
+STANDARD TIER: €{standard_cost:,}
+  - Good quality materials
+  - Standard brand fixtures and fittings
+  - Essential features with better finish
+
+PREMIUM TIER: €{premium_cost:,}
+  - Quality brand materials (Villeroy & Boch, Grohe)
+  - Enhanced fixtures and features
+  - Better durability and finish
+
+LUXURY TIER: €{luxury_cost:,}
+  - High-end designer materials
+  - Premium brands (Hansgrohe, Duravit designer)
+  - Smart features and luxury finishes
+
+CRITICAL INSTRUCTION:
+You MUST provide financing recommendations and calculations for ALL FOUR quality tiers:
+1. BUDGET tier - financing options, monthly payments, recommended programs
+2. STANDARD tier - financing options, monthly payments, recommended programs
+3. PREMIUM tier - financing options, monthly payments, recommended programs
+4. LUXURY tier - financing options, monthly payments, recommended programs
+
+Each tier must have complete financing details so users can compare all options.
+"""
+
+        # INTEGRATION: Extract executive summary if available
+        executive_summary_details = ""
+        exec_summary = cost_estimate.get('executiveSummary', {})
+        if exec_summary:
+            executive_summary_details = "\n================================================================================\nEXECUTIVE SUMMARY (from Cost Overview):\n================================================================================\n"
+            overview = exec_summary.get('overview', '')
+            if overview:
+                executive_summary_details += f"Overview: {overview}\n"
+            cost_drivers = exec_summary.get('costDrivers', '')
+            if cost_drivers:
+                executive_summary_details += f"Cost Drivers: {cost_drivers}\n"
+            key_highlights = exec_summary.get('keyHighlights', [])
+            if key_highlights:
+                executive_summary_details += "Key Highlights:\n"
+                for highlight in key_highlights[:5]:
+                    executive_summary_details += f"  - {highlight}\n"
 
         # Extract photo analysis insights if available
         photo_insights = ""
@@ -1034,6 +1269,60 @@ PHOTO ANALYSIS INSIGHTS:
             elif diy_pref:
                 budget_insights += f"- DIY vs Professional: {diy_pref}\n"
 
+        # INTEGRATION: Extract planning data insights if available
+        planning_insights = ""
+        if planning_data:
+            project_plan = planning_data.get('projectPlan', {})
+            api_plan = planning_data.get('apiPlanData', {})
+
+            planning_insights = f"""
+================================================================================
+PLANNING MODULE DATA (User completed Planning phase):
+================================================================================
+PROJECT DETAILS:
+- Building Type: {project_plan.get('buildingType', 'Not specified')}
+- Planned Budget: €{project_plan.get('budget', 0):,}
+- Location: {project_plan.get('bundesland', 'Not specified')}, Germany
+- Building Size: {project_plan.get('buildingSize', 'Not specified')} m²
+- Renovation Goals: {', '.join(project_plan.get('goals', ['Not specified']))}
+- Target Start Date: {project_plan.get('startDate', 'Not specified')}
+- Financing Preference: {project_plan.get('financingPreference', 'Not specified')}
+- Incentive Interest: {project_plan.get('incentiveIntent', 'Not specified')}
+- Heritage Protection: {project_plan.get('heritageProtection', 'Not specified')}
+- Energy Certificate: {project_plan.get('energyCertificateRating', 'Not specified')}
+- Known Issues: {', '.join(project_plan.get('knownMajorIssues', ['None known']))}
+"""
+            # Add generated plan phases if available
+            if api_plan.get('plan', {}).get('phases'):
+                phases = api_plan['plan']['phases']
+                planning_insights += f"\nGENERATED PLAN ({len(phases)} Phases):\n"
+                total_planned = 0
+                for i, phase in enumerate(phases[:3], 1):
+                    phase_title = phase.get('phase_title', f'Phase {i}')
+                    cost_range = phase.get('cost_range', {})
+                    cost_min = cost_range.get('min', 0)
+                    cost_max = cost_range.get('max', 0)
+                    total_planned += (cost_min + cost_max) // 2
+                    planning_insights += f"  {i}. {phase_title}: €{cost_min:,}-€{cost_max:,}\n"
+                if len(phases) > 3:
+                    planning_insights += f"  ... and {len(phases) - 3} more phases\n"
+
+            # Add permits if available
+            if api_plan.get('plan', {}).get('permits_required'):
+                permits = api_plan['plan']['permits_required']
+                planning_insights += f"\nREQUIRED PERMITS ({len(permits)}):\n"
+                for permit in permits[:3]:
+                    planning_insights += f"  - {permit.get('permit_name', 'Unknown')}\n"
+
+            planning_insights += """
+IMPORTANT: Use this planning data to:
+1. Align financing recommendations with stated budget and preferences
+2. Recommend programs that match their renovation goals
+3. Consider their financing preference (self-financing vs loans)
+4. Account for any heritage protection requirements
+================================================================================
+"""
+
         prompt = f"""You are a German home renovation financing expert and certified financial advisor (Finanzberater) with comprehensive knowledge of all 2026 German financing programs, subsidies, grants, and tax benefits.
 
 Your task is to provide an EXTREMELY DETAILED financing analysis that helps the user understand EXACTLY how to finance their renovation project in the most cost-effective way.
@@ -1044,16 +1333,21 @@ RETRIEVED GERMAN FINANCING KNOWLEDGE BASE (2026 Data):
 {context}
 
 ================================================================================
-PROJECT FINANCIAL SUMMARY:
+PROJECT FINANCIAL SUMMARY (from Cost Overview):
 ================================================================================
 - Total Estimated Cost: €{total_cost:,}
 - Renovation Type: {renovation_type.replace('_', ' ').title()}
 - Location: {location}
 - Quality Level: {quality_level}
-- Contingency Reserve: €{int(total_cost * 0.15):,} (15% recommended)
-- Total with Contingency: €{int(total_cost * 1.15):,}
+- Estimated Duration: {estimated_duration}
+- Contingency Reserve: €{contingency:,} (15% recommended)
+- Total with Contingency: €{int(total_cost + contingency):,}
+{executive_summary_details}
+{cost_breakdown_details}
+{quality_tiers_details}
 {photo_insights}
 {budget_insights}
+{planning_insights}
 ================================================================================
 FORM DATA DETAILS:
 ================================================================================
@@ -1178,12 +1472,57 @@ RESPOND IN THIS EXACT JSON FORMAT:
 ================================================================================
 {{
   "financingSummary": {{
-    "overview": "Comprehensive 3-4 sentence summary of financing situation",
+    "overview": "Comprehensive 3-4 sentence summary of financing situation based on the Cost Overview data",
     "totalFinancingNeeded": {total_cost},
     "recommendedStrategy": "Brief description of optimal approach",
     "potentialTotalSavings": 0,
     "keyEligibilityFactors": ["factor1", "factor2", "factor3"],
     "urgentConsiderations": ["consideration1", "consideration2"]
+  }},
+
+  "qualityTierFinancing": {{
+    "budget": {{
+      "totalCost": 0,
+      "financingNeeded": 0,
+      "recommendedPrograms": ["Program 1"],
+      "monthlyPayment": "€XXX (with KfW loan)",
+      "totalInterest": "€X,XXX",
+      "loanTerm": "5-10 years recommended",
+      "savingsVsStandard": "€X,XXX less than standard tier",
+      "note": "Most affordable option - basic materials and fixtures"
+    }},
+    "standard": {{
+      "totalCost": 0,
+      "financingNeeded": 0,
+      "recommendedPrograms": ["Program 1", "Program 2"],
+      "monthlyPayment": "€XXX (with KfW loan)",
+      "totalInterest": "€X,XXX",
+      "loanTerm": "10-15 years recommended",
+      "savingsVsPremium": "€X,XXX less than premium tier",
+      "note": "Good balance of quality and cost"
+    }},
+    "premium": {{
+      "totalCost": {total_cost},
+      "financingNeeded": {total_cost},
+      "recommendedPrograms": ["Program 1", "Program 2", "Program 3"],
+      "monthlyPayment": "€XXX (with KfW loan)",
+      "totalInterest": "€X,XXX",
+      "loanTerm": "15-20 years recommended",
+      "recommendation": "Best value for money - quality materials with reasonable cost",
+      "note": "Recommended choice for long-term value"
+    }},
+    "luxury": {{
+      "totalCost": 0,
+      "financingNeeded": 0,
+      "recommendedPrograms": ["Program 1", "Program 2", "Program 3", "Additional financing"],
+      "monthlyPayment": "€XXX (with KfW loan + bank loan)",
+      "totalInterest": "€X,XXX",
+      "loanTerm": "20-30 years recommended",
+      "additionalFinancingNeeded": "May require combination of KfW + bank loan",
+      "savingsVsStandard": "€X,XXX more than standard tier",
+      "note": "Premium experience with designer materials"
+    }},
+    "comparisonNote": "Detailed comparison explaining the financing differences between all four tiers and which tier offers best value for your situation"
   }},
 
   "recommendations": [
@@ -1274,6 +1613,21 @@ RESPOND IN THIS EXACT JSON FORMAT:
       {{"metric": "Total Interest", "values": ["€X,XXX", "€X,XXX", "€X,XXX"]}},
       {{"metric": "Savings vs Bank", "values": ["€X,XXX", "€X,XXX", "€0"]}}
     ]
+  }},
+
+  "qualityTierComparison": {{
+    "headers": ["Metric", "Budget Tier", "Standard Tier", "Premium Tier", "Luxury Tier"],
+    "rows": [
+      {{"metric": "Total Project Cost", "values": ["€XX,XXX", "€XX,XXX", "€XX,XXX", "€XX,XXX"]}},
+      {{"metric": "Recommended Loan Amount", "values": ["€XX,XXX", "€XX,XXX", "€XX,XXX", "€XX,XXX"]}},
+      {{"metric": "Monthly Payment (KfW)", "values": ["€XXX", "€XXX", "€XXX", "€XXX"]}},
+      {{"metric": "Monthly Payment (Bank)", "values": ["€XXX", "€XXX", "€XXX", "€XXX"]}},
+      {{"metric": "Total Interest (10yr)", "values": ["€X,XXX", "€X,XXX", "€X,XXX", "€X,XXX"]}},
+      {{"metric": "Total Interest (20yr)", "values": ["€X,XXX", "€X,XXX", "€X,XXX", "€X,XXX"]}},
+      {{"metric": "Best Financing Option", "values": ["Personal savings", "KfW 159", "KfW 159 + BEG", "KfW + Bank combo"]}},
+      {{"metric": "Value Rating", "values": ["Economy", "Good", "Best Value", "Premium"]}}
+    ],
+    "tierRecommendation": "Based on your budget and needs, we recommend the tier that best balances quality and financing options for your situation"
   }},
 
   "optimalStrategy": {{
@@ -1386,75 +1740,461 @@ CRITICAL RULES:
         cost_estimate: Dict[str, Any],
         error: str = None
     ) -> Dict[str, Any]:
-        """Generate fallback financing options when RAG fails"""
+        """Generate comprehensive fallback financing options when RAG fails"""
         total_cost = cost_estimate.get('totalEstimatedCost', 35000)
+        quality_tiers = cost_estimate.get('qualityTiers', [])
+        renovation_type = form_data.get('renovationType', 'general')
+
+        # Calculate tier costs from cost estimate or estimate them
+        budget_cost = 0
+        standard_cost = 0
+        premium_cost = total_cost
+        luxury_cost = 0
+
+        for tier in quality_tiers:
+            tier_name = tier.get('tier', '').lower()
+            tier_cost = tier.get('totalCost', 0)
+            if tier_name == 'budget':
+                budget_cost = tier_cost
+            elif tier_name == 'standard':
+                standard_cost = tier_cost
+            elif tier_name == 'premium':
+                premium_cost = tier_cost
+            elif tier_name == 'luxury':
+                luxury_cost = tier_cost
+
+        # If tiers not found, estimate them
+        if budget_cost == 0:
+            budget_cost = int(total_cost * 0.5)
+        if standard_cost == 0:
+            standard_cost = int(total_cost * 0.7)
+        if luxury_cost == 0:
+            luxury_cost = int(total_cost * 1.5)
+
+        # Calculate monthly payments (approximate, 10 year term, 2% interest)
+        def calc_monthly(principal, years=10, rate=0.02):
+            if principal <= 0:
+                return 0
+            monthly_rate = rate / 12
+            n_payments = years * 12
+            return int(principal * (monthly_rate * (1 + monthly_rate)**n_payments) / ((1 + monthly_rate)**n_payments - 1))
+
+        budget_monthly = calc_monthly(budget_cost)
+        standard_monthly = calc_monthly(standard_cost)
+        premium_monthly = calc_monthly(premium_cost)
+        luxury_monthly = calc_monthly(luxury_cost)
 
         return {
+            'financingSummary': {
+                'overview': f'For your {renovation_type.replace("_", " ")} renovation project with an estimated cost of €{total_cost:,}, we have identified multiple financing options. Based on your project scope and the Cost Overview, KfW programs offer the best value for energy-related improvements.',
+                'totalFinancingNeeded': total_cost,
+                'recommendedStrategy': 'Combine KfW low-interest loan with tax deductions for optimal savings',
+                'potentialTotalSavings': int(total_cost * 0.15),
+                'keyEligibilityFactors': [
+                    'Property owner or authorized tenant',
+                    'Project in Germany',
+                    'Application before work begins',
+                    'Licensed contractor required'
+                ],
+                'urgentConsiderations': [
+                    'Apply for KfW/BAFA funding BEFORE starting any renovation work',
+                    'Get energy consultant certification if required',
+                    'Keep all invoices for tax deduction claims'
+                ]
+            },
+            'qualityTierFinancing': {
+                'budget': {
+                    'totalCost': budget_cost,
+                    'financingNeeded': budget_cost,
+                    'recommendedPrograms': ['Personal Savings', 'KfW 159'],
+                    'monthlyPayment': f'€{budget_monthly} (10yr KfW loan)',
+                    'totalInterest': f'€{int(budget_cost * 0.12):,}',
+                    'loanTerm': '5-10 years recommended',
+                    'savingsVsStandard': f'€{standard_cost - budget_cost:,} less than Standard',
+                    'note': 'Most affordable - basic materials, functional finish'
+                },
+                'standard': {
+                    'totalCost': standard_cost,
+                    'financingNeeded': standard_cost,
+                    'recommendedPrograms': ['KfW 159', 'KfW 261'],
+                    'monthlyPayment': f'€{standard_monthly} (10yr KfW loan)',
+                    'totalInterest': f'€{int(standard_cost * 0.12):,}',
+                    'loanTerm': '10-15 years recommended',
+                    'savingsVsPremium': f'€{premium_cost - standard_cost:,} less than Premium',
+                    'note': 'Good balance of quality and cost'
+                },
+                'premium': {
+                    'totalCost': premium_cost,
+                    'financingNeeded': premium_cost,
+                    'recommendedPrograms': ['KfW 159', 'KfW 261', 'BAFA BEG'],
+                    'monthlyPayment': f'€{premium_monthly} (15yr KfW loan)',
+                    'totalInterest': f'€{int(premium_cost * 0.15):,}',
+                    'loanTerm': '15-20 years recommended',
+                    'recommendation': 'Best value - quality German brands with durability',
+                    'note': 'Recommended for long-term value'
+                },
+                'luxury': {
+                    'totalCost': luxury_cost,
+                    'financingNeeded': luxury_cost,
+                    'recommendedPrograms': ['KfW 159', 'KfW 261', 'Bank Loan'],
+                    'monthlyPayment': f'€{calc_monthly(luxury_cost, 20)} (20yr combined)',
+                    'totalInterest': f'€{int(luxury_cost * 0.20):,}',
+                    'loanTerm': '20-30 years recommended',
+                    'additionalFinancingNeeded': 'May need KfW + bank loan combination',
+                    'savingsVsStandard': f'€{luxury_cost - standard_cost:,} more than Standard',
+                    'note': 'Premium experience with designer materials'
+                },
+                'comparisonNote': f'Based on your Cost Overview, the Premium tier at €{premium_cost:,} offers the best balance of quality and financing options. Budget tier saves €{premium_cost - budget_cost:,} but uses basic materials.'
+            },
+            'qualityTierComparison': {
+                'headers': ['Metric', 'Budget', 'Standard', 'Premium', 'Luxury'],
+                'rows': [
+                    {'metric': 'Total Project Cost', 'values': [f'€{budget_cost:,}', f'€{standard_cost:,}', f'€{premium_cost:,}', f'€{luxury_cost:,}']},
+                    {'metric': 'Monthly Payment (10yr)', 'values': [f'€{budget_monthly}', f'€{standard_monthly}', f'€{premium_monthly}', f'€{calc_monthly(luxury_cost)}']},
+                    {'metric': 'Monthly Payment (15yr)', 'values': [f'€{calc_monthly(budget_cost, 15)}', f'€{calc_monthly(standard_cost, 15)}', f'€{calc_monthly(premium_cost, 15)}', f'€{calc_monthly(luxury_cost, 15)}']},
+                    {'metric': 'Total Interest (10yr)', 'values': [f'€{int(budget_cost*0.12):,}', f'€{int(standard_cost*0.12):,}', f'€{int(premium_cost*0.12):,}', f'€{int(luxury_cost*0.12):,}']},
+                    {'metric': 'Best Financing', 'values': ['Savings/KfW', 'KfW 159', 'KfW 159+261', 'KfW+Bank']},
+                    {'metric': 'Value Rating', 'values': ['Economy', 'Good', 'Best Value', 'Premium']}
+                ],
+                'tierRecommendation': f'Based on your budget and the Cost Overview, Premium tier (€{premium_cost:,}) offers the best long-term value with quality German brand materials.'
+            },
             'recommendations': [
                 {
-                    'name': 'KfW 261 - Wohngebäude Kredit',
+                    'id': 'kfw_159',
+                    'name': 'KfW 159 - Altersgerecht Umbauen',
+                    'nameEnglish': 'Age-Appropriate Renovation',
+                    'programCode': 'KfW 159',
                     'type': 'loan',
                     'provider': 'KfW',
                     'priority': 1,
-                    'maxAmount': '€150,000',
-                    'estimatedAmount': f'€{min(total_cost, 150000):,}',
-                    'interestRate': '0.01% - 2.5%',
-                    'term': '10-30 years',
-                    'eligibility': 'Energy-efficient renovation projects',
-                    'pros': ['Very low interest rates', 'Long repayment terms', 'Can be combined with grants'],
-                    'cons': ['Requires energy efficiency certificate', 'Complex application process'],
-                    'applicationSteps': [
-                        'Contact your house bank (Hausbank)',
-                        'Hire energy consultant',
-                        'Submit application before starting work',
-                        'Implement energy-efficient measures'
-                    ],
-                    'applicationUrl': 'https://www.kfw.de/inlandsfoerderung/Privatpersonen/',
-                    'matchScore': 75,
-                    'recommendationReason': 'Fallback recommendation - Best for energy-efficient projects',
-                    'sources': ['Fallback data']
+                    'financialDetails': {
+                        'maxAmount': '€50,000',
+                        'estimatedAmountForProject': f'€{min(total_cost, 50000):,}',
+                        'interestRate': '0.78% - 2.42%',
+                        'effectiveRate': '1.5%',
+                        'term': '4-30 years',
+                        'repaymentBonus': 'None',
+                        'monthlyPayment': f'€{calc_monthly(min(total_cost, 50000))} (10yr)',
+                        'totalInterestPaid': f'€{int(min(total_cost, 50000) * 0.12):,}',
+                        'combinableWith': ['Tax deductions', 'State programs']
+                    },
+                    'eligibility': {
+                        'status': 'likely_eligible',
+                        'requirements': [
+                            {'requirement': 'Property owner or tenant with permission', 'userMeets': True, 'notes': 'Standard requirement'},
+                            {'requirement': 'Work performed by licensed contractor', 'userMeets': True, 'notes': 'Required for all KfW'}
+                        ],
+                        'incomeLimit': 'No income limit',
+                        'propertyRequirements': 'Residential property in Germany',
+                        'specialConditions': ['Application before work begins', 'Barrier-reduction measures']
+                    },
+                    'applicationProcess': {
+                        'steps': [
+                            {'step': 1, 'action': 'Contact your house bank (Hausbank)', 'duration': '1-2 days', 'tips': 'Most German banks process KfW loans'},
+                            {'step': 2, 'action': 'Submit KfW application through bank', 'duration': '1 week', 'tips': 'Provide project description and cost estimate'},
+                            {'step': 3, 'action': 'Wait for approval', 'duration': '2-4 weeks', 'tips': 'Do NOT start work before approval'},
+                            {'step': 4, 'action': 'Start renovation after approval', 'duration': 'Project duration', 'tips': 'Keep all invoices'}
+                        ],
+                        'requiredDocuments': ['ID/Passport', 'Property ownership proof', 'Cost estimate from contractor', 'Project description'],
+                        'processingTime': '2-4 weeks',
+                        'applicationUrl': 'https://www.kfw.de/inlandsfoerderung/Privatpersonen/Bestandsimmobilie/Barrierereduzierung/',
+                        'infoUrl': 'https://www.kfw.de/159',
+                        'deadline': 'None - Apply before starting work',
+                        'criticalNote': 'MUST apply BEFORE starting any renovation work!'
+                    },
+                    'costBenefit': {
+                        'totalBenefit': f'€{int(total_cost * 0.08):,}',
+                        'savingsVsStandardLoan': f'€{int(total_cost * 0.08):,}',
+                        'effectiveCostReduction': '8%',
+                        'breakEvenMonths': 0,
+                        'netPresentValue': f'€{int(total_cost * 0.92):,}'
+                    },
+                    'pros': ['Very low interest rates (0.78%)', 'Long repayment terms up to 30 years', 'No income requirements', 'Can combine with other programs'],
+                    'cons': ['Must apply before starting work', 'Processing time 2-4 weeks', 'Requires licensed contractor'],
+                    'matchScore': 85,
+                    'matchScoreBreakdown': {
+                        'projectFit': 90,
+                        'eligibilityLikelihood': 85,
+                        'benefitAmount': 80,
+                        'applicationEase': 75
+                    },
+                    'recommendationReason': 'Best overall option for bathroom/accessibility renovations with very low interest rates',
+                    'sources': ['KfW Official', 'German Government']
                 },
                 {
-                    'name': 'Standard Bank Loan',
+                    'id': 'kfw_261',
+                    'name': 'KfW 261 - Wohngebäude Kredit',
+                    'nameEnglish': 'Residential Building Credit',
+                    'programCode': 'KfW 261',
+                    'type': 'loan',
+                    'provider': 'KfW',
+                    'priority': 2,
+                    'financialDetails': {
+                        'maxAmount': '€150,000',
+                        'estimatedAmountForProject': f'€{min(total_cost, 150000):,}',
+                        'interestRate': '0.01% - 2.50%',
+                        'effectiveRate': '1.25%',
+                        'term': '10-30 years',
+                        'repaymentBonus': 'Up to 45% Tilgungszuschuss',
+                        'monthlyPayment': f'€{calc_monthly(min(total_cost, 150000))} (10yr)',
+                        'totalInterestPaid': f'€{int(min(total_cost, 150000) * 0.10):,}',
+                        'combinableWith': ['KfW 159', 'BAFA', 'State programs']
+                    },
+                    'eligibility': {
+                        'status': 'needs_verification',
+                        'requirements': [
+                            {'requirement': 'Energy efficiency improvement required', 'userMeets': None, 'notes': 'Needs energy consultant verification'},
+                            {'requirement': 'dena Energy Consultant certification', 'userMeets': None, 'notes': 'Consultant cost €500-1500'}
+                        ],
+                        'incomeLimit': 'No income limit',
+                        'propertyRequirements': 'Building permit before 2002',
+                        'specialConditions': ['Energy consultant required', 'Specific efficiency standards']
+                    },
+                    'applicationProcess': {
+                        'steps': [
+                            {'step': 1, 'action': 'Hire dena-certified energy consultant', 'duration': '1-2 weeks', 'tips': 'Find at energie-effizienz-experten.de'},
+                            {'step': 2, 'action': 'Get energy efficiency confirmation', 'duration': '1-2 weeks', 'tips': 'Consultant prepares BzA'},
+                            {'step': 3, 'action': 'Apply through house bank', 'duration': '1 week', 'tips': 'Include BzA document'},
+                            {'step': 4, 'action': 'Start work after approval', 'duration': 'Project duration', 'tips': 'Consultant verifies completion'}
+                        ],
+                        'requiredDocuments': ['BzA from energy consultant', 'Property documents', 'Cost estimate', 'ID'],
+                        'processingTime': '3-6 weeks',
+                        'applicationUrl': 'https://www.kfw.de/inlandsfoerderung/Privatpersonen/Bestandsimmobilie/Energieeffizient-Sanieren/',
+                        'infoUrl': 'https://www.kfw.de/261',
+                        'deadline': 'None - Apply before starting work',
+                        'criticalNote': 'Requires energy consultant - plan extra 2-4 weeks'
+                    },
+                    'costBenefit': {
+                        'totalBenefit': f'€{int(total_cost * 0.20):,}',
+                        'savingsVsStandardLoan': f'€{int(total_cost * 0.20):,}',
+                        'effectiveCostReduction': '20%',
+                        'breakEvenMonths': 24,
+                        'netPresentValue': f'€{int(total_cost * 0.80):,}'
+                    },
+                    'pros': ['Highest savings potential (up to 45% grant)', 'Very low interest rates', 'Long terms available', 'Large loan amounts'],
+                    'cons': ['Requires energy consultant (€500-1500)', 'Complex requirements', 'Longer processing time'],
+                    'matchScore': 75,
+                    'matchScoreBreakdown': {
+                        'projectFit': 70,
+                        'eligibilityLikelihood': 65,
+                        'benefitAmount': 95,
+                        'applicationEase': 50
+                    },
+                    'recommendationReason': 'Best for energy efficiency improvements with highest potential savings',
+                    'sources': ['KfW Official', 'German Government']
+                },
+                {
+                    'id': 'tax_35a',
+                    'name': 'Handwerkerleistungen §35a EStG',
+                    'nameEnglish': 'Craftsman Services Tax Deduction',
+                    'programCode': '§35a EStG',
+                    'type': 'tax_benefit',
+                    'provider': 'German Tax Office',
+                    'priority': 3,
+                    'financialDetails': {
+                        'maxAmount': '€6,000/year (20% of €30,000 labor)',
+                        'estimatedAmountForProject': f'€{min(int(total_cost * 0.4 * 0.2), 6000):,}',
+                        'interestRate': 'N/A - Tax refund',
+                        'effectiveRate': 'N/A',
+                        'term': 'Annual tax return',
+                        'repaymentBonus': 'N/A',
+                        'monthlyPayment': 'N/A - One-time refund',
+                        'totalInterestPaid': '€0',
+                        'combinableWith': ['All KfW programs', 'All BAFA programs']
+                    },
+                    'eligibility': {
+                        'status': 'eligible',
+                        'requirements': [
+                            {'requirement': 'German tax resident', 'userMeets': True, 'notes': 'Standard requirement'},
+                            {'requirement': 'Payment by bank transfer', 'userMeets': True, 'notes': 'No cash payments'}
+                        ],
+                        'incomeLimit': 'Must pay income tax to benefit',
+                        'propertyRequirements': 'Own residence in Germany',
+                        'specialConditions': ['Invoice must show labor costs separately', 'Bank transfer only']
+                    },
+                    'applicationProcess': {
+                        'steps': [
+                            {'step': 1, 'action': 'Request invoice with separate labor costs', 'duration': 'At project end', 'tips': 'Ask contractor upfront'},
+                            {'step': 2, 'action': 'Pay by bank transfer only', 'duration': 'When due', 'tips': 'Keep transfer confirmation'},
+                            {'step': 3, 'action': 'Enter in annual tax return (Anlage Haushaltsnahe)', 'duration': 'Tax season', 'tips': 'Use ELSTER or tax advisor'},
+                            {'step': 4, 'action': 'Receive tax refund', 'duration': '2-6 months', 'tips': 'Usually with tax assessment'}
+                        ],
+                        'requiredDocuments': ['Invoice with labor costs', 'Bank transfer proof', 'Tax return'],
+                        'processingTime': '2-6 months (with tax return)',
+                        'applicationUrl': 'https://www.elster.de/',
+                        'infoUrl': 'https://www.bundesfinanzministerium.de/',
+                        'deadline': 'Submit with annual tax return',
+                        'criticalNote': 'Keep all invoices - must show labor costs separately!'
+                    },
+                    'costBenefit': {
+                        'totalBenefit': f'€{min(int(total_cost * 0.4 * 0.2), 6000):,}',
+                        'savingsVsStandardLoan': f'€{min(int(total_cost * 0.4 * 0.2), 6000):,}',
+                        'effectiveCostReduction': '8%',
+                        'breakEvenMonths': 0,
+                        'netPresentValue': 'N/A'
+                    },
+                    'pros': ['Easy to claim', 'Combinable with ALL other programs', 'Direct tax refund', 'No pre-approval needed'],
+                    'cons': ['Limited to €6,000/year', 'Only labor costs (not materials)', 'Need to pay income tax to benefit'],
+                    'matchScore': 95,
+                    'matchScoreBreakdown': {
+                        'projectFit': 100,
+                        'eligibilityLikelihood': 95,
+                        'benefitAmount': 70,
+                        'applicationEase': 100
+                    },
+                    'recommendationReason': 'Easiest benefit to claim - combines with all other programs',
+                    'sources': ['German Tax Code', 'BMF Guidelines']
+                },
+                {
+                    'id': 'bank_loan',
+                    'name': 'Renovierungskredit',
+                    'nameEnglish': 'Renovation Loan',
+                    'programCode': 'Bank Loan',
                     'type': 'loan',
                     'provider': 'Commercial Banks',
-                    'priority': 2,
-                    'maxAmount': '€100,000',
-                    'estimatedAmount': f'€{min(total_cost, 100000):,}',
-                    'interestRate': '4% - 8%',
-                    'term': '5-15 years',
-                    'eligibility': 'Good credit score (SCHUFA)',
-                    'pros': ['Quick approval', 'Flexible use', 'No specific requirements'],
-                    'cons': ['Higher interest rates', 'Shorter terms'],
-                    'applicationSteps': [
-                        'Check your SCHUFA score',
-                        'Compare offers from multiple banks',
-                        'Submit application with income proof',
-                        'Sign loan agreement'
-                    ],
-                    'applicationUrl': 'https://www.kfw.de/',
-                    'matchScore': 50,
-                    'recommendationReason': 'Fallback option for general renovations',
-                    'sources': ['Fallback data']
+                    'priority': 4,
+                    'financialDetails': {
+                        'maxAmount': '€100,000',
+                        'estimatedAmountForProject': f'€{min(total_cost, 100000):,}',
+                        'interestRate': '4.5% - 8.0%',
+                        'effectiveRate': '6.0%',
+                        'term': '5-15 years',
+                        'repaymentBonus': 'None',
+                        'monthlyPayment': f'€{calc_monthly(total_cost, 10, 0.06)} (10yr at 6%)',
+                        'totalInterestPaid': f'€{int(total_cost * 0.35):,}',
+                        'combinableWith': ['Tax deductions only']
+                    },
+                    'eligibility': {
+                        'status': 'eligible',
+                        'requirements': [
+                            {'requirement': 'Good SCHUFA score', 'userMeets': None, 'notes': 'Check at meineschufa.de'},
+                            {'requirement': 'Stable income', 'userMeets': None, 'notes': 'Last 3 months payslips'}
+                        ],
+                        'incomeLimit': 'Based on creditworthiness',
+                        'propertyRequirements': 'None specific',
+                        'specialConditions': ['Credit check required']
+                    },
+                    'applicationProcess': {
+                        'steps': [
+                            {'step': 1, 'action': 'Check SCHUFA score', 'duration': '1-2 days', 'tips': 'Free once per year'},
+                            {'step': 2, 'action': 'Compare offers online', 'duration': '1-2 days', 'tips': 'Use Check24, Verivox'},
+                            {'step': 3, 'action': 'Submit application', 'duration': '1-3 days', 'tips': 'Often instant approval'},
+                            {'step': 4, 'action': 'Receive funds', 'duration': '3-7 days', 'tips': 'Direct to your account'}
+                        ],
+                        'requiredDocuments': ['ID', 'Income proof', 'Bank statements'],
+                        'processingTime': '1-7 days',
+                        'applicationUrl': 'https://www.check24.de/kredit/',
+                        'infoUrl': 'https://www.verbraucherzentrale.de/',
+                        'deadline': 'None',
+                        'criticalNote': 'Use only if KfW not available - higher interest rates'
+                    },
+                    'costBenefit': {
+                        'totalBenefit': '€0',
+                        'savingsVsStandardLoan': '€0 (this IS a standard loan)',
+                        'effectiveCostReduction': '0%',
+                        'breakEvenMonths': 0,
+                        'netPresentValue': f'€{int(total_cost * 1.35):,}'
+                    },
+                    'pros': ['Fast approval (often same day)', 'Simple requirements', 'No specific project rules', 'Flexible use'],
+                    'cons': ['Higher interest (4-8%)', 'Shorter terms', 'No subsidies', 'Total cost higher'],
+                    'matchScore': 40,
+                    'matchScoreBreakdown': {
+                        'projectFit': 50,
+                        'eligibilityLikelihood': 80,
+                        'benefitAmount': 10,
+                        'applicationEase': 90
+                    },
+                    'recommendationReason': 'Backup option if KfW programs not applicable - quick but expensive',
+                    'sources': ['Consumer Centers', 'Bank Comparison Sites']
                 }
             ],
-            'sourcesReference': {
-                'Fallback data': 'Generic financing options (RAG system unavailable)'
+            'optimalStrategy': {
+                'recommendedCombination': ['KfW 159', '§35a Tax Deduction'],
+                'applicationOrder': [
+                    '1. Apply for KfW 159 through house bank (BEFORE work starts)',
+                    '2. Start renovation after KfW approval',
+                    '3. Request invoices with separate labor costs',
+                    '4. Claim §35a tax deduction in annual return'
+                ],
+                'timeline': '4-8 weeks for approval, then project duration',
+                'totalCombinedBenefit': f'€{int(total_cost * 0.08) + min(int(total_cost * 0.4 * 0.2), 6000):,}',
+                'strategyExplanation': f'By combining KfW 159 low-interest loan with §35a tax deduction, you can reduce your effective cost by approximately €{int(total_cost * 0.08) + min(int(total_cost * 0.4 * 0.2), 6000):,}. Apply for KfW first since it must be approved before work begins.',
+                'riskMitigation': [
+                    'If KfW rejected, apply for commercial bank loan',
+                    'Always claim §35a regardless of other financing'
+                ]
             },
-            'summary': f'Based on your €{total_cost:,} renovation project, we recommend starting with KfW programs if your project includes energy efficiency improvements, otherwise consider standard bank loans.',
+            'taxBenefits': {
+                'handwerkerleistungen': {
+                    'eligible': True,
+                    'maxDeduction': '€6,000/year (20% of €30,000 labor)',
+                    'estimatedBenefit': f'€{min(int(total_cost * 0.4 * 0.2), 6000):,}',
+                    'requirements': ['Invoice with separate labor costs', 'Bank transfer payment', 'German tax resident'],
+                    'howToClaim': 'Enter in annual tax return (Anlage Haushaltsnahe Dienstleistungen)'
+                },
+                'depreciation': {
+                    'applicable': False,
+                    'method': 'Not applicable for owner-occupied property',
+                    'estimatedBenefit': '€0'
+                },
+                'totalTaxSavings': f'€{min(int(total_cost * 0.4 * 0.2), 6000):,}'
+            },
+            'documentChecklist': {
+                'personal': [
+                    {'document': 'Valid ID or Passport', 'required': True, 'notes': 'Required for all applications'},
+                    {'document': 'Proof of residence (Meldebescheinigung)', 'required': True, 'notes': 'Not older than 3 months'}
+                ],
+                'property': [
+                    {'document': 'Property ownership proof (Grundbuchauszug)', 'required': True, 'notes': 'Or rental agreement with permission'},
+                    {'document': 'Building permit (if applicable)', 'required': False, 'notes': 'Only for structural changes'}
+                ],
+                'project': [
+                    {'document': 'Detailed cost estimate', 'required': True, 'notes': 'From licensed contractor'},
+                    {'document': 'Project description', 'required': True, 'notes': 'What will be renovated'}
+                ],
+                'financial': [
+                    {'document': 'Income proof (last 3 payslips)', 'required': True, 'notes': 'For bank loans'},
+                    {'document': 'Bank statements (last 3 months)', 'required': False, 'notes': 'May be requested'}
+                ]
+            },
+            'actionPlan': {
+                'immediate': [
+                    {'action': 'Get contractor cost estimate', 'deadline': 'This week', 'priority': 'high'},
+                    {'action': 'Contact house bank about KfW', 'deadline': 'This week', 'priority': 'high'}
+                ],
+                'shortTerm': [
+                    {'action': 'Submit KfW application', 'deadline': 'Next 2 weeks', 'priority': 'high'},
+                    {'action': 'Gather all required documents', 'deadline': 'Next 2 weeks', 'priority': 'medium'}
+                ],
+                'applicationTimeline': [
+                    {'week': 'Week 1-2', 'activities': ['Get cost estimates', 'Contact bank', 'Submit KfW application']},
+                    {'week': 'Week 3-4', 'activities': ['Wait for KfW approval', 'Finalize contractor agreement']},
+                    {'week': 'Week 5+', 'activities': ['Start renovation after approval', 'Keep all invoices for tax']}
+                ],
+                'expectedApprovalDate': '2-4 weeks from application',
+                'workCanBeginDate': 'After KfW approval received'
+            },
             'nextSteps': [
-                'Review the recommended financing options',
-                'Check your SCHUFA credit score',
-                'Contact your house bank for KfW programs',
-                'Gather required documents (income proof, property documents)'
+                {'step': 1, 'action': 'Get detailed cost estimate from contractor', 'deadline': 'This week', 'details': 'Ask for labor costs to be shown separately on invoice'},
+                {'step': 2, 'action': 'Contact your house bank about KfW 159', 'deadline': 'This week', 'details': 'Most German banks process KfW applications'},
+                {'step': 3, 'action': 'Submit KfW application BEFORE starting work', 'deadline': 'Before renovation', 'details': 'This is critical - work cannot start before approval'},
+                {'step': 4, 'action': 'After completion, claim §35a tax deduction', 'deadline': 'With tax return', 'details': 'Enter labor costs in Anlage Haushaltsnahe'}
             ],
+            'sourcesReference': {
+                'KfW Official': 'https://www.kfw.de/',
+                'German Tax Code': 'https://www.gesetze-im-internet.de/estg/__35a.html',
+                'Consumer Centers': 'https://www.verbraucherzentrale.de/'
+            },
             'metadata': {
                 'documents_retrieved': 0,
                 'sources_used': [],
                 'rag_enabled': False,
                 'backend': 'Fallback',
                 'error': error,
-                'fallback': True
+                'fallback': True,
+                'analysisDate': datetime.now().strftime('%Y-%m-%d'),
+                'dataVersion': '2026',
+                'disclaimer': 'This analysis is generated from fallback data. For personalized advice, consult a certified financial advisor (Finanzberater).'
             }
         }
 

@@ -11,6 +11,7 @@ import LoginPage from "./pages/Login/Login";
 import Register from "./pages/Register/Register";
 import { ProjectProvider, useProject } from "./contexts/ProjectContext";
 import { AuthProvider, useAuth } from "./contexts/AuthContext";
+import { AppStateProvider } from "./contexts/AppStateContext";
 import ProtectedRoute from "./components/ProtectedRoute/ProtectedRoute";
 import LandingPage from "./pages/Landing/Landing";
 
@@ -69,11 +70,13 @@ const AppRoutes: React.FC = () => {
         {/* Protected routes with layout */}
         <Route
           element={
-            <ProjectProvider>
-              <ProtectedRoute>
-                <Layout />
-              </ProtectedRoute>
-            </ProjectProvider>
+            <AppStateProvider>
+              <ProjectProvider>
+                <ProtectedRoute>
+                  <Layout />
+                </ProtectedRoute>
+              </ProjectProvider>
+            </AppStateProvider>
           }
         >
           <Route path="/home" element={<Home />} />

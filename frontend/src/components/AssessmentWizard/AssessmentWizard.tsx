@@ -81,11 +81,49 @@ export interface AssessmentWizardResult {
   userAnswers: Record<string, any>;  // User's answers to the 15 budget questions
 }
 
+// Planning data from Planning module for integrated analysis
+interface PlanningModuleData {
+  projectPlan: {
+    buildingType?: string;
+    budget?: number;
+    bundesland?: string;
+    buildingSize?: number;
+    goals?: string[];
+    startDate?: string;
+    financingPreference?: string;
+    incentiveIntent?: string;
+    heritageProtection?: string;
+    livingDuringRenovation?: string;
+    energyCertificateRating?: string;
+    knownMajorIssues?: string[];
+    surveysRequired?: string[];
+    neighborImpacts?: string;
+    heatingSystem?: string;
+    insulation?: string;
+    windowsType?: string;
+    [key: string]: any;
+  };
+  apiPlanData: {
+    success?: boolean;
+    plan?: {
+      phases?: any[];
+      timeline?: any;
+      permits_required?: any[];
+      stakeholders?: any[];
+      [key: string]: any;
+    };
+    saved_plan_id?: number;
+    [key: string]: any;
+  };
+  timestamp: string;
+}
+
 interface AssessmentWizardProps {
   renovationType: string;
   isOpen: boolean;
   onClose: () => void;
   onComplete: (result: CostEstimateResponse, fullResult?: AssessmentWizardResult) => void;
+  planningData?: PlanningModuleData | null;  // INTEGRATION: Planning data from Planning module
 }
 
 // Wizard phases
@@ -95,8 +133,20 @@ const AssessmentWizard: React.FC<AssessmentWizardProps> = ({
   renovationType,
   isOpen,
   onClose,
-  onComplete
+  onComplete,
+  planningData  // INTEGRATION: Planning data from Planning module
 }) => {
+  // Log if planning data is available for integrated analysis
+  useEffect(() => {
+    if (planningData && isOpen) {
+      console.log('='.repeat(80));
+      console.log('INTEGRATION: Planning data available for Smart Photo Analysis');
+      console.log('Project Plan:', planningData.projectPlan);
+      console.log('API Plan Data:', planningData.apiPlanData?.plan ? 'Available' : 'Not available');
+      console.log('Timestamp:', planningData.timestamp);
+      console.log('='.repeat(80));
+    }
+  }, [planningData, isOpen]);
   // Static steps as fallback
   const staticSteps = getAssessmentSteps(renovationType);
 
@@ -235,6 +285,17 @@ const AssessmentWizard: React.FC<AssessmentWizardProps> = ({
         formData.append('files', file);
       });
 
+      // INTEGRATION: Include planning data if available from Planning module
+      if (planningData) {
+        formData.append('planning_data', JSON.stringify(planningData));
+        console.log('Including planning data in Smart Photo Analysis:', {
+          buildingType: planningData.projectPlan?.buildingType,
+          budget: planningData.projectPlan?.budget,
+          goals: planningData.projectPlan?.goals,
+          hasPlanPhases: !!planningData.apiPlanData?.plan?.phases
+        });
+      }
+
       console.log('Calling Smart Photo Analysis API...');
 
       const response = await fetch('/api/financing/smart-photo-analysis/', {
@@ -331,6 +392,18 @@ const AssessmentWizard: React.FC<AssessmentWizardProps> = ({
       uploadedFiles.forEach((file) => {
         formDataMultipart.append('files', file);
       });
+
+      // INTEGRATION: Include planning data if available from Planning module
+      if (planningData) {
+        formDataMultipart.append('planning_data', JSON.stringify(planningData));
+        console.log('Including planning data in Multimodal Cost Estimate:', {
+          buildingType: planningData.projectPlan?.buildingType,
+          budget: planningData.projectPlan?.budget,
+          goals: planningData.projectPlan?.goals,
+          hasPlanPhases: !!planningData.apiPlanData?.plan?.phases,
+          planPhasesCount: planningData.apiPlanData?.plan?.phases?.length || 0
+        });
+      }
 
       const apiResponse = await fetch('/api/financing/multimodal-cost-estimate/', {
         method: 'POST',

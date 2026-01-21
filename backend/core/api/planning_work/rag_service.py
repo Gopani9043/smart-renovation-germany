@@ -156,21 +156,27 @@ class QdrantRAGService:
     def index_pdfs(self, force_reindex: bool = False):
         """
         Extract text from PDFs, chunk, embed, and store in Qdrant
-        
+
         Args:
             force_reindex: If True, clear existing data and re-index
         """
-        pdf_files = list(self.pdf_directory.glob("*.pdf"))
-        
-        if not pdf_files:
-            raise ValueError(f"No PDF files found in {self.pdf_directory}")
-        
+        # IMPORTANT: First check if Qdrant Cloud already has indexed data
+        # If yes and not forcing reindex, skip PDF processing entirely
         if not force_reindex and self.is_indexed():
-            needs_reindex = self.check_needs_reindex()
-            if not needs_reindex:
-                print("[RAG] Skipping indexing, PDFs already indexed")
+            print("[RAG] Collection already has indexed data in Qdrant Cloud")
+            print("[RAG] Skipping PDF indexing - using existing cloud data")
+            return
+
+        # Only check for PDF files if we actually need to index
+        pdf_files = list(self.pdf_directory.glob("*.pdf"))
+
+        if not pdf_files:
+            # No local PDFs - check if cloud has data
+            if self.is_indexed():
+                print("[RAG] No local PDFs, but Qdrant Cloud has data - using cloud data")
                 return
-        
+            raise ValueError(f"No PDF files found in {self.pdf_directory} and Qdrant collection is empty")
+
         if self.is_indexed():
             self.clear_collection()
         

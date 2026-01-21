@@ -10,6 +10,9 @@ import { useNavigate } from "react-router-dom";
 // Import ProjectContext to access selected project
 import { useProject } from "../../contexts/ProjectContext";
 
+// Import AppState for cross-module state persistence
+import { useFinancingState, useAppState } from "../../contexts/AppStateContext";
+
 // Import project to financing mapper
 import { mapProjectToFinancingForm, hasMinimumProjectData, getAutoFillMessage } from "../../utils/projectToFinancingMapper";
 
@@ -41,15 +44,59 @@ import {
 // Import Gemini service for analysis
 import { geminiService } from '../../services/gemini.service';
 
+// LocalStorage key for persisting financing analysis data
+const FINANCING_SESSION_KEY = 'financingSessionData';
+
 const Financing: React.FC = () => {
   // Get selected project from context
   const { selectedProject } = useProject();
   const navigate = useNavigate();
 
-  const [formData, setFormData] = useState<FinancingFormData>(DEFAULT_FORM_DATA);
+  // Get global state management for cross-module persistence
+  const { state: globalFinancingState, updateState: updateGlobalState, isInitialized } = useFinancingState();
+  const { transferFinancingToContracting } = useAppState();
+
+  // Helper function to load persisted session data (fallback to sessionStorage for backward compatibility)
+  const loadPersistedData = () => {
+    try {
+      // First try to load from global state
+      if (isInitialized && globalFinancingState) {
+        const hasData = globalFinancingState.costEstimate ||
+                        globalFinancingState.financingOptions ||
+                        Object.keys(globalFinancingState.formData || {}).length > 0;
+        if (hasData) {
+          console.log('[Financing] Loaded data from global state');
+          return {
+            formData: globalFinancingState.formData || DEFAULT_FORM_DATA,
+            currentStep: globalFinancingState.currentStep || 1,
+            analysisResult: globalFinancingState.costEstimate ? { costEstimate: globalFinancingState.costEstimate } : null,
+            costEstimateData: globalFinancingState.costEstimate,
+            financingOptions: globalFinancingState.financingOptions,
+            photoAnalysis: globalFinancingState.photoAnalysis,
+          };
+        }
+      }
+
+      // Fallback to sessionStorage for backward compatibility
+      const savedData = sessionStorage.getItem(FINANCING_SESSION_KEY);
+      if (savedData) {
+        return JSON.parse(savedData);
+      }
+    } catch (error) {
+      console.error('Error loading persisted financing data:', error);
+    }
+    return null;
+  };
+
+  // Load persisted data on initial render
+  const persistedData = loadPersistedData();
+
+  const [formData, setFormData] = useState<FinancingFormData>(
+    persistedData?.formData || DEFAULT_FORM_DATA
+  );
 
   // Multi-step form state
-  const [currentStep, setCurrentStep] = useState<number>(1); // 1 = Area Selection, 2 = Detailed Questions
+  const [currentStep, setCurrentStep] = useState<number>(persistedData?.currentStep || 1); // 1 = Area Selection, 2 = Detailed Questions
 
   // Auto-fill notification state
   const [autoFillMessage, setAutoFillMessage] = useState<string | null>(null);
@@ -57,16 +104,16 @@ const Financing: React.FC = () => {
 
   // Analysis state
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [analysisResult, setAnalysisResult] = useState<RAGAnalysisResult | null>(null);
+  const [analysisResult, setAnalysisResult] = useState<RAGAnalysisResult | null>(persistedData?.analysisResult || null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
 
   // Store original prompt and cost estimate for subsequent API calls
-  const [originalPrompt, setOriginalPrompt] = useState<string>('');
-  const [costEstimateData, setCostEstimateData] = useState<CostEstimateResponse | null>(null);
+  const [originalPrompt, setOriginalPrompt] = useState<string>(persistedData?.originalPrompt || '');
+  const [costEstimateData, setCostEstimateData] = useState<CostEstimateResponse | null>(persistedData?.costEstimateData || null);
 
   // New feature states
-  const [financingOptions, setFinancingOptions] = useState<any>(null);
-  const [imageDescription, setImageDescription] = useState<any>(null);
+  const [financingOptions, setFinancingOptions] = useState<any>(persistedData?.financingOptions || null);
+  const [imageDescription, setImageDescription] = useState<any>(persistedData?.imageDescription || null);
 
   // Loading states for each feature
   const [isLoadingFinancing, setIsLoadingFinancing] = useState(false);
@@ -85,11 +132,88 @@ const Financing: React.FC = () => {
 
   // Smart Assessment Wizard state
   const [showSmartWizard, setShowSmartWizard] = useState(false);
-  const [analysisMethod, setAnalysisMethod] = useState<'smart' | 'questions' | null>(null);
+  const [analysisMethod, setAnalysisMethod] = useState<'smart' | 'questions' | null>(persistedData?.analysisMethod || null);
 
   // Store photo analysis and user answers from Smart Photo Analysis for financing options
-  const [smartPhotoAnalysis, setSmartPhotoAnalysis] = useState<any>(null);
-  const [smartUserAnswers, setSmartUserAnswers] = useState<Record<string, any> | null>(null);
+  const [smartPhotoAnalysis, setSmartPhotoAnalysis] = useState<any>(persistedData?.smartPhotoAnalysis || null);
+  const [smartUserAnswers, setSmartUserAnswers] = useState<Record<string, any> | null>(persistedData?.smartUserAnswers || null);
+
+  // INTEGRATION: Store planning data from Planning module for use in Smart Photo Analysis
+  const [planningModuleData, setPlanningModuleData] = useState<{
+    projectPlan: any;
+    apiPlanData: any;
+    timestamp: string;
+  } | null>(null);
+
+  // Persist analysis data to global state and sessionStorage whenever it changes
+  // Global state persists across navigation, sessionStorage is backup for page refresh
+  useEffect(() => {
+    // Only save if we have some analysis data
+    if (analysisResult || costEstimateData || financingOptions || imageDescription) {
+      const dataToSave = {
+        formData,
+        currentStep,
+        analysisResult,
+        originalPrompt,
+        costEstimateData,
+        financingOptions,
+        imageDescription,
+        analysisMethod,
+        smartPhotoAnalysis,
+        smartUserAnswers,
+        timestamp: new Date().toISOString()
+      };
+
+      // Save to global state for cross-module persistence
+      if (isInitialized) {
+        updateGlobalState({
+          formData: formData,
+          costEstimate: costEstimateData || undefined,
+          financingOptions: financingOptions || undefined,
+          photoAnalysis: smartPhotoAnalysis || undefined,
+          currentStep: currentStep,
+          analysisComplete: !!(analysisResult || costEstimateData),
+        });
+        console.log('[Financing] Data saved to global state for cross-module persistence');
+      }
+
+      // Also save to sessionStorage as backup
+      try {
+        sessionStorage.setItem(FINANCING_SESSION_KEY, JSON.stringify(dataToSave));
+        console.log('[Financing] Session data saved for page refresh persistence');
+      } catch (error) {
+        console.error('[Financing] Error saving session data:', error);
+      }
+    }
+  }, [
+    formData,
+    currentStep,
+    analysisResult,
+    originalPrompt,
+    costEstimateData,
+    financingOptions,
+    imageDescription,
+    analysisMethod,
+    smartPhotoAnalysis,
+    smartUserAnswers,
+    isInitialized,
+    updateGlobalState
+  ]);
+
+  // Clear session data when user navigates away from the page (not on refresh)
+  useEffect(() => {
+    // Show notification if we restored data
+    if (persistedData && (persistedData.analysisResult || persistedData.costEstimateData)) {
+      console.log('[Financing] Restored analysis data from previous session');
+    }
+
+    // Cleanup function - called when component unmounts (navigation away)
+    return () => {
+      // Clear session storage when navigating away from the page
+      sessionStorage.removeItem(FINANCING_SESSION_KEY);
+      console.log('[Financing] Session data cleared on navigation');
+    };
+  }, []);
 
   // Auto-fill form from selected project or planning data on component mount
   useEffect(() => {
@@ -99,6 +223,15 @@ const Financing: React.FC = () => {
       try {
         const planningData = JSON.parse(planningDataStr);
         console.log('Auto-filling financing form from planning module:', planningData);
+
+        // IMPORTANT: Store planning data in state for use in Smart Photo Analysis
+        // This data will be passed to the backend for integrated analysis
+        setPlanningModuleData(planningData);
+        console.log('Stored planning data for Smart Photo Analysis integration:', {
+          hasProjectPlan: !!planningData.projectPlan,
+          hasApiPlanData: !!planningData.apiPlanData,
+          timestamp: planningData.timestamp
+        });
 
         // Map planning data to financing form
         const planData = planningData.projectPlan;
@@ -131,7 +264,7 @@ const Financing: React.FC = () => {
           setShowAutoFillBanner(false);
         }, 10000);
 
-        // Clear planning data after use
+        // Clear planning data from localStorage after storing in state
         localStorage.removeItem('planningData');
 
         return () => clearTimeout(timer);
@@ -313,11 +446,17 @@ const Financing: React.FC = () => {
       setAnalysisError(null);
 
       console.log('='.repeat(80));
-      console.log('FRONTEND: Starting cost estimation');
+      console.log('FRONTEND: Starting cost estimation (Questions-based Analysis)');
       console.log('='.repeat(80));
       console.log('Form Data being sent to backend:');
       console.log(JSON.stringify(formData, null, 2));
       console.log('Uploaded files:', uploadedFiles.length);
+      console.log('Planning Data available:', !!planningModuleData);
+      if (planningModuleData) {
+        console.log('  - Building Type:', planningModuleData.projectPlan?.buildingType);
+        console.log('  - Budget:', planningModuleData.projectPlan?.budget);
+        console.log('  - Goals:', planningModuleData.projectPlan?.goals?.join(', '));
+      }
       console.log('='.repeat(80));
 
       let response;
@@ -335,6 +474,12 @@ const Financing: React.FC = () => {
           formDataMultipart.append('files', file);
         });
 
+        // INTEGRATION: Include planning data if available
+        if (planningModuleData) {
+          formDataMultipart.append('planning_data', JSON.stringify(planningModuleData));
+          console.log('Including planning data in multimodal cost estimate');
+        }
+
         // Call multimodal API
         const apiResponse = await fetch('/api/financing/multimodal-cost-estimate/', {
           method: 'POST',
@@ -350,8 +495,8 @@ const Financing: React.FC = () => {
         response = await apiResponse.json();
       } else {
         console.log('Using STANDARD endpoint (no files uploaded)');
-        // Call standard cost estimation - backend will return original prompt
-        response = await geminiService.generateCostEstimate(formData);
+        // INTEGRATION: Call standard cost estimation with planning data
+        response = await geminiService.generateCostEstimate(formData, planningModuleData || undefined);
       }
 
       console.log('='.repeat(80));
@@ -463,15 +608,22 @@ const Financing: React.FC = () => {
       console.log('Passing to backend:');
       console.log('  - Photo Analysis:', smartPhotoAnalysis ? 'Yes' : 'No');
       console.log('  - User Answers:', smartUserAnswers ? `Yes (${Object.keys(smartUserAnswers).length} answers)` : 'No');
+      console.log('  - Planning Data:', planningModuleData ? 'Yes' : 'No');
+      if (planningModuleData) {
+        console.log('    - Building Type:', planningModuleData.projectPlan?.buildingType);
+        console.log('    - Budget:', planningModuleData.projectPlan?.budget);
+        console.log('    - Goals:', planningModuleData.projectPlan?.goals?.join(', '));
+      }
       console.log('='.repeat(80));
 
-      // Call comprehensive financing options with photo analysis and user answers
+      // Call comprehensive financing options with photo analysis, user answers, and planning data
       const result = await geminiService.generateFinancingOptions(
         promptToUse,
         cleanCostEstimate,
         formData,
         smartPhotoAnalysis || undefined,  // Pass photo analysis from Smart Photo Analysis
-        smartUserAnswers || undefined     // Pass user's answers to 15 budget questions
+        smartUserAnswers || undefined,    // Pass user's answers to 15 budget questions
+        planningModuleData || undefined   // INTEGRATION: Pass planning data from Planning module
       );
 
       console.log('='.repeat(80));
@@ -480,7 +632,6 @@ const Financing: React.FC = () => {
       console.log('Recommendations:', result.recommendations?.length || 0);
       console.log('Has Eligibility Matrix:', !!result.eligibilityMatrix);
       console.log('Has Comparison Table:', !!result.comparisonTable);
-      console.log('Has Action Plan:', !!result.actionPlan);
       console.log('Has Tax Benefits:', !!result.taxBenefits);
       console.log('='.repeat(80));
 
@@ -1265,6 +1416,261 @@ const Financing: React.FC = () => {
             </div>
           )}
 
+          {/* Quality Tier Financing Comparison */}
+          {financingOptions.qualityTierFinancing && (
+            <div className="bg-white rounded-lg shadow-md p-8">
+              <h2 className="text-2xl font-bold text-gray-800 mb-6 flex items-center gap-2">
+                <span className="text-3xl">📊</span> Financing by Quality Level
+              </h2>
+              <p className="text-gray-600 mb-6">Compare financing options across different quality tiers to find the best fit for your budget.</p>
+
+              <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
+                {/* Budget Tier */}
+                {financingOptions.qualityTierFinancing.budget && (
+                  <div className="border-2 border-blue-200 rounded-lg p-5 hover:border-blue-400 transition">
+                    <div className="text-center mb-3">
+                      <span className="px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm font-semibold">BUDGET</span>
+                    </div>
+                    <div className="text-center mb-3">
+                      <div className="text-2xl font-bold text-blue-700">
+                        €{financingOptions.qualityTierFinancing.budget.totalCost?.toLocaleString() || 'N/A'}
+                      </div>
+                      <div className="text-xs text-gray-500">Total Project Cost</div>
+                    </div>
+                    <div className="space-y-2 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Financing:</span>
+                        <span className="font-semibold">€{financingOptions.qualityTierFinancing.budget.financingNeeded?.toLocaleString() || 'N/A'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Monthly:</span>
+                        <span className="font-semibold text-blue-600">{financingOptions.qualityTierFinancing.budget.monthlyPayment || 'N/A'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Interest:</span>
+                        <span className="font-semibold">{financingOptions.qualityTierFinancing.budget.totalInterest || 'N/A'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Term:</span>
+                        <span className="font-semibold">{financingOptions.qualityTierFinancing.budget.loanTerm || 'N/A'}</span>
+                      </div>
+                    </div>
+                    {financingOptions.qualityTierFinancing.budget.recommendedPrograms && (
+                      <div className="mt-3 pt-3 border-t">
+                        <div className="text-xs text-gray-500 mb-1">Programs:</div>
+                        <div className="flex flex-wrap gap-1">
+                          {financingOptions.qualityTierFinancing.budget.recommendedPrograms.map((prog: string, i: number) => (
+                            <span key={i} className="px-2 py-0.5 bg-blue-50 text-blue-600 rounded text-xs">{prog}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {financingOptions.qualityTierFinancing.budget.note && (
+                      <div className="mt-3 p-2 bg-blue-50 rounded text-center">
+                        <span className="text-blue-600 text-xs">{financingOptions.qualityTierFinancing.budget.note}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Standard Tier */}
+                {financingOptions.qualityTierFinancing.standard && (
+                  <div className="border-2 border-gray-200 rounded-lg p-5 hover:border-gray-400 transition">
+                    <div className="text-center mb-3">
+                      <span className="px-3 py-1 bg-gray-100 text-gray-700 rounded-full text-sm font-semibold">STANDARD</span>
+                    </div>
+                    <div className="text-center mb-3">
+                      <div className="text-2xl font-bold text-gray-800">
+                        €{financingOptions.qualityTierFinancing.standard.totalCost?.toLocaleString() || 'N/A'}
+                      </div>
+                      <div className="text-xs text-gray-500">Total Project Cost</div>
+                    </div>
+                    <div className="space-y-2 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Financing:</span>
+                        <span className="font-semibold">€{financingOptions.qualityTierFinancing.standard.financingNeeded?.toLocaleString() || 'N/A'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Monthly:</span>
+                        <span className="font-semibold text-gray-700">{financingOptions.qualityTierFinancing.standard.monthlyPayment || 'N/A'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Interest:</span>
+                        <span className="font-semibold">{financingOptions.qualityTierFinancing.standard.totalInterest || 'N/A'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Term:</span>
+                        <span className="font-semibold">{financingOptions.qualityTierFinancing.standard.loanTerm || 'N/A'}</span>
+                      </div>
+                    </div>
+                    {financingOptions.qualityTierFinancing.standard.recommendedPrograms && (
+                      <div className="mt-3 pt-3 border-t">
+                        <div className="text-xs text-gray-500 mb-1">Programs:</div>
+                        <div className="flex flex-wrap gap-1">
+                          {financingOptions.qualityTierFinancing.standard.recommendedPrograms.map((prog: string, i: number) => (
+                            <span key={i} className="px-2 py-0.5 bg-gray-100 text-gray-600 rounded text-xs">{prog}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {financingOptions.qualityTierFinancing.standard.note && (
+                      <div className="mt-3 p-2 bg-gray-50 rounded text-center">
+                        <span className="text-gray-600 text-xs">{financingOptions.qualityTierFinancing.standard.note}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Premium Tier */}
+                {financingOptions.qualityTierFinancing.premium && (
+                  <div className="border-2 border-emerald-500 rounded-lg p-5 relative shadow-lg">
+                    <div className="absolute -top-3 left-1/2 transform -translate-x-1/2">
+                      <span className="px-3 py-1 bg-emerald-500 text-white rounded-full text-xs font-semibold">BEST VALUE</span>
+                    </div>
+                    <div className="text-center mb-3 mt-2">
+                      <span className="px-3 py-1 bg-emerald-100 text-emerald-700 rounded-full text-sm font-semibold">PREMIUM</span>
+                    </div>
+                    <div className="text-center mb-3">
+                      <div className="text-2xl font-bold text-emerald-700">
+                        €{financingOptions.qualityTierFinancing.premium.totalCost?.toLocaleString() || 'N/A'}
+                      </div>
+                      <div className="text-xs text-gray-500">Total Project Cost</div>
+                    </div>
+                    <div className="space-y-2 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Financing:</span>
+                        <span className="font-semibold">€{financingOptions.qualityTierFinancing.premium.financingNeeded?.toLocaleString() || 'N/A'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Monthly:</span>
+                        <span className="font-semibold text-emerald-600">{financingOptions.qualityTierFinancing.premium.monthlyPayment || 'N/A'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Interest:</span>
+                        <span className="font-semibold">{financingOptions.qualityTierFinancing.premium.totalInterest || 'N/A'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Term:</span>
+                        <span className="font-semibold">{financingOptions.qualityTierFinancing.premium.loanTerm || 'N/A'}</span>
+                      </div>
+                    </div>
+                    {financingOptions.qualityTierFinancing.premium.recommendedPrograms && (
+                      <div className="mt-3 pt-3 border-t">
+                        <div className="text-xs text-gray-500 mb-1">Programs:</div>
+                        <div className="flex flex-wrap gap-1">
+                          {financingOptions.qualityTierFinancing.premium.recommendedPrograms.map((prog: string, i: number) => (
+                            <span key={i} className="px-2 py-0.5 bg-emerald-100 text-emerald-600 rounded text-xs">{prog}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {financingOptions.qualityTierFinancing.premium.note && (
+                      <div className="mt-3 p-2 bg-emerald-50 rounded text-center">
+                        <span className="text-emerald-600 text-xs">{financingOptions.qualityTierFinancing.premium.note}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Luxury Tier */}
+                {financingOptions.qualityTierFinancing.luxury && (
+                  <div className="border-2 border-amber-300 rounded-lg p-5 hover:border-amber-400 transition">
+                    <div className="text-center mb-3">
+                      <span className="px-3 py-1 bg-amber-100 text-amber-700 rounded-full text-sm font-semibold">LUXURY</span>
+                    </div>
+                    <div className="text-center mb-3">
+                      <div className="text-2xl font-bold text-amber-700">
+                        €{financingOptions.qualityTierFinancing.luxury.totalCost?.toLocaleString() || 'N/A'}
+                      </div>
+                      <div className="text-xs text-gray-500">Total Project Cost</div>
+                    </div>
+                    <div className="space-y-2 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Financing:</span>
+                        <span className="font-semibold">€{financingOptions.qualityTierFinancing.luxury.financingNeeded?.toLocaleString() || 'N/A'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Monthly:</span>
+                        <span className="font-semibold text-amber-600">{financingOptions.qualityTierFinancing.luxury.monthlyPayment || 'N/A'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Interest:</span>
+                        <span className="font-semibold">{financingOptions.qualityTierFinancing.luxury.totalInterest || 'N/A'}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-gray-600">Term:</span>
+                        <span className="font-semibold">{financingOptions.qualityTierFinancing.luxury.loanTerm || 'N/A'}</span>
+                      </div>
+                    </div>
+                    {financingOptions.qualityTierFinancing.luxury.recommendedPrograms && (
+                      <div className="mt-3 pt-3 border-t">
+                        <div className="text-xs text-gray-500 mb-1">Programs:</div>
+                        <div className="flex flex-wrap gap-1">
+                          {financingOptions.qualityTierFinancing.luxury.recommendedPrograms.map((prog: string, i: number) => (
+                            <span key={i} className="px-2 py-0.5 bg-amber-100 text-amber-600 rounded text-xs">{prog}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {financingOptions.qualityTierFinancing.luxury.note && (
+                      <div className="mt-3 p-2 bg-amber-50 rounded text-center">
+                        <span className="text-amber-600 text-xs">{financingOptions.qualityTierFinancing.luxury.note}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Comparison Note */}
+              {financingOptions.qualityTierFinancing.comparisonNote && (
+                <div className="mt-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                  <p className="text-blue-700 text-sm">{financingOptions.qualityTierFinancing.comparisonNote}</p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Quality Tier Comparison Table */}
+          {financingOptions.qualityTierComparison && (
+            <div className="bg-white rounded-lg shadow-md p-8">
+              <h2 className="text-2xl font-bold text-gray-800 mb-6 flex items-center gap-2">
+                <span className="text-3xl">📋</span> Quality Tier Comparison Table
+              </h2>
+
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-gray-100">
+                      {financingOptions.qualityTierComparison.headers?.map((header: string, i: number) => (
+                        <th key={i} className={`p-2 text-left font-semibold ${i === 0 ? 'text-gray-700' : i === 3 ? 'text-emerald-700 bg-emerald-50' : 'text-gray-700'}`}>
+                          {header}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {financingOptions.qualityTierComparison.rows?.map((row: any, i: number) => (
+                      <tr key={i} className="border-b hover:bg-gray-50">
+                        <td className="p-2 font-medium text-gray-700">{row.metric}</td>
+                        {row.values?.map((value: string, j: number) => (
+                          <td key={j} className={`p-2 ${j === 2 ? 'bg-emerald-50 font-semibold text-emerald-700' : ''}`}>
+                            {value}
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {financingOptions.qualityTierComparison.tierRecommendation && (
+                <div className="mt-4 p-4 bg-emerald-50 border border-emerald-200 rounded-lg">
+                  <p className="text-emerald-700 font-medium">{financingOptions.qualityTierComparison.tierRecommendation}</p>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Program Recommendations */}
           {financingOptions.recommendations && financingOptions.recommendations.length > 0 && (
             <div className="bg-white rounded-lg shadow-md p-8">
@@ -1561,79 +1967,6 @@ const Financing: React.FC = () => {
             </div>
           )}
 
-          {/* Document Checklist */}
-          {financingOptions.documentChecklist && (
-            <div className="bg-white rounded-lg shadow-md p-8">
-              <h2 className="text-2xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-                <span className="text-3xl">📄</span> Document Checklist
-              </h2>
-
-              <div className="grid md:grid-cols-2 gap-6">
-                {Object.entries(financingOptions.documentChecklist).map(([category, docs]: [string, any]) => (
-                  <div key={category} className="bg-gray-50 rounded-lg p-4">
-                    <h4 className="font-semibold text-gray-800 mb-3 capitalize">{category} Documents</h4>
-                    <ul className="space-y-2">
-                      {Array.isArray(docs) && docs.map((doc: any, i: number) => (
-                        <li key={i} className="flex items-start gap-2 text-sm">
-                          <input type="checkbox" className="mt-1 rounded" />
-                          <div>
-                            <span className="text-gray-800">{doc.document || doc}</span>
-                            {doc.required && <span className="text-red-500 ml-1">*</span>}
-                            {doc.notes && <div className="text-gray-500 text-xs">{doc.notes}</div>}
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Action Plan */}
-          {financingOptions.actionPlan && (
-            <div className="bg-white rounded-lg shadow-md p-8">
-              <h2 className="text-2xl font-bold text-gray-800 mb-4 flex items-center gap-2">
-                <span className="text-3xl">📅</span> Action Plan & Timeline
-              </h2>
-
-              {financingOptions.actionPlan.immediate && financingOptions.actionPlan.immediate.length > 0 && (
-                <div className="mb-6">
-                  <h4 className="font-semibold text-red-700 mb-3">🔴 Immediate Actions (This Week)</h4>
-                  <div className="space-y-2">
-                    {financingOptions.actionPlan.immediate.map((action: any, i: number) => (
-                      <div key={i} className="flex items-center gap-3 p-3 bg-red-50 border border-red-200 rounded-lg">
-                        <input type="checkbox" className="rounded" />
-                        <span className="text-gray-800">{action.action || action}</span>
-                        {action.priority === 'high' && <span className="px-2 py-0.5 bg-red-500 text-white text-xs rounded">HIGH</span>}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {financingOptions.actionPlan.applicationTimeline && (
-                <div className="mt-6">
-                  <h4 className="font-semibold text-gray-700 mb-3">Application Timeline</h4>
-                  <div className="space-y-3">
-                    {financingOptions.actionPlan.applicationTimeline.map((week: any, i: number) => (
-                      <div key={i} className="flex items-start gap-4 p-3 bg-gray-50 rounded-lg">
-                        <div className="flex-shrink-0 w-24 font-medium text-emerald-700">{week.week}</div>
-                        <div className="flex-1">
-                          <ul className="list-disc list-inside text-sm text-gray-600">
-                            {week.activities?.map((activity: string, j: number) => (
-                              <li key={j}>{activity}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Next Steps */}
           {financingOptions.nextSteps && financingOptions.nextSteps.length > 0 && (
             <div className="bg-gradient-to-r from-amber-50 to-yellow-50 rounded-lg shadow-md p-8 border border-amber-200">
@@ -1656,6 +1989,20 @@ const Financing: React.FC = () => {
               </div>
             </div>
           )}
+
+          {/* Find Contractor Button */}
+          <div className="flex justify-center mt-8">
+            <button
+              onClick={handleFindContractor}
+              className="px-8 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-lg font-semibold rounded-lg shadow-lg hover:from-emerald-700 hover:to-teal-700 transition-all duration-200 flex items-center gap-3"
+            >
+              <span className="text-2xl">🔨</span>
+              Find the Best Contractor
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />
+              </svg>
+            </button>
+          </div>
 
           {/* Metadata */}
           {financingOptions.metadata && (
@@ -1753,6 +2100,7 @@ const Financing: React.FC = () => {
       <AssessmentWizard
         renovationType={formData.renovationType}
         isOpen={showSmartWizard}
+        planningData={planningModuleData}  // INTEGRATION: Pass planning data for integrated analysis
         onClose={() => {
           setShowSmartWizard(false);
           setAnalysisMethod(null);

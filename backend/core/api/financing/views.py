@@ -46,9 +46,42 @@ class CostEstimationView(APIView):
 			sys.stdout.flush()
 
 			# Get form data from request
-			form_data = request.data
+			form_data = dict(request.data)  # Convert to mutable dict
 			print(f"Received form data: {form_data}", flush=True)
 			sys.stdout.flush()
+
+			# INTEGRATION: Extract planning data if available
+			planning_data = form_data.pop('planning_data', None)
+			if planning_data:
+				print("="*80, flush=True)
+				sys.stdout.flush()
+				print("INTEGRATION: Planning data received for Cost Estimation!", flush=True)
+				sys.stdout.flush()
+				project_plan = planning_data.get('projectPlan', {})
+				api_plan = planning_data.get('apiPlanData', {})
+				print(f"  Building Type: {project_plan.get('buildingType', 'N/A')}", flush=True)
+				sys.stdout.flush()
+				print(f"  Budget: €{project_plan.get('budget', 'N/A'):,}" if project_plan.get('budget') else "  Budget: N/A", flush=True)
+				sys.stdout.flush()
+				print(f"  Location: {project_plan.get('bundesland', 'N/A')}", flush=True)
+				sys.stdout.flush()
+				print(f"  Goals: {', '.join(project_plan.get('goals', []))}", flush=True)
+				sys.stdout.flush()
+				print(f"  Has Generated Plan: {'Yes' if api_plan.get('plan') else 'No'}", flush=True)
+				sys.stdout.flush()
+				print("="*80, flush=True)
+				sys.stdout.flush()
+
+				# Merge relevant planning data into form_data
+				form_data['_planningData'] = planning_data
+				form_data['_fromPlanningModule'] = True
+				# Use budget from planning if not specified
+				if project_plan.get('budget') and not form_data.get('budget'):
+					form_data['budget'] = project_plan.get('budget')
+				# Use location from planning if not specified
+				if project_plan.get('bundesland') and not form_data.get('propertyLocation'):
+					form_data['propertyLocation'] = project_plan.get('bundesland')
+
 			print("="*80 + "\n", flush=True)
 			sys.stdout.flush()
 
@@ -102,11 +135,12 @@ class CostEstimationView(APIView):
 				# Get RAG service
 				rag_service = get_financing_rag_service(api_key=api_key)
 
-				# Analyze with RAG
+				# INTEGRATION: Analyze with RAG including planning data for more accurate estimates
 				rag_result = rag_service.analyze_financing(
 					form_data=form_data,
 					use_cache=True,
-					debug_mode=True
+					debug_mode=True,
+					planning_data=planning_data  # Pass planning data to RAG service
 				)
 
 				# Extract cost estimate
@@ -115,6 +149,7 @@ class CostEstimationView(APIView):
 
 				print(f"[RAG] Documents Retrieved: {rag_metadata.get('documents_retrieved', 0)}", flush=True)
 				print(f"[RAG] Sources: {rag_metadata.get('sources_used', [])}", flush=True)
+				print(f"[RAG] Planning Data Integrated: {rag_metadata.get('planning_data_integrated', False)}", flush=True)
 
 			except Exception as rag_error:
 				# Fallback to direct Gemini if RAG fails
@@ -235,6 +270,47 @@ class MultimodalCostEstimationView(APIView):
 			# Get uploaded files
 			uploaded_files = request.FILES.getlist('files')
 
+			# INTEGRATION: Get planning data from Planning module if available
+			planning_data = None
+			planning_data_str = request.data.get('planning_data', None)
+			if planning_data_str:
+				try:
+					planning_data = json.loads(planning_data_str)
+					print("="*80, flush=True)
+					sys.stdout.flush()
+					print("INTEGRATION: Planning data received for Cost Estimation!", flush=True)
+					sys.stdout.flush()
+					project_plan = planning_data.get('projectPlan', {})
+					api_plan = planning_data.get('apiPlanData', {})
+					print(f"  Building Type: {project_plan.get('buildingType', 'N/A')}", flush=True)
+					sys.stdout.flush()
+					print(f"  Budget: €{project_plan.get('budget', 'N/A'):,}" if project_plan.get('budget') else "  Budget: N/A", flush=True)
+					sys.stdout.flush()
+					print(f"  Location: {project_plan.get('bundesland', 'N/A')}", flush=True)
+					sys.stdout.flush()
+					print(f"  Goals: {', '.join(project_plan.get('goals', []))}", flush=True)
+					sys.stdout.flush()
+					print(f"  Has Generated Plan: {'Yes' if api_plan.get('plan') else 'No'}", flush=True)
+					sys.stdout.flush()
+					print("="*80, flush=True)
+					sys.stdout.flush()
+
+					# Merge planning data into form_data for the cost estimation
+					form_data['_planningData'] = planning_data
+					form_data['_fromPlanningModule'] = True
+					# Use budget from planning if not specified in form
+					if project_plan.get('budget') and not form_data.get('budget'):
+						form_data['budget'] = project_plan.get('budget')
+					# Use location from planning if not specified
+					if project_plan.get('bundesland') and not form_data.get('propertyLocation'):
+						form_data['propertyLocation'] = project_plan.get('bundesland')
+					# Use building size from planning
+					if project_plan.get('buildingSize') and not form_data.get('bathroomSize'):
+						form_data['bathroomSize'] = project_plan.get('buildingSize')
+				except json.JSONDecodeError as e:
+					print(f"Warning: Failed to parse planning data: {e}", flush=True)
+					sys.stdout.flush()
+
 			print(f"Received form data: {form_data.get('renovationType', 'N/A')}", flush=True)
 			sys.stdout.flush()
 			print(f"Uploaded files: {len(uploaded_files)} files", flush=True)
@@ -266,6 +342,67 @@ class MultimodalCostEstimationView(APIView):
 			# Add multimodal context if files are uploaded
 			if uploaded_files:
 				text_prompt += f"\n\nADDITIONAL VISUAL CONTEXT:\nThe user has uploaded {len(uploaded_files)} image(s)/video(s) of the space to be renovated. Please analyze these visuals carefully to:\n1. Assess current condition and quality\n2. Identify specific challenges or complexities\n3. Estimate space dimensions more accurately\n4. Adjust cost estimates based on actual condition\n5. Note any visible issues that may affect costs\n\nProvide more precise cost estimates based on this visual evidence."
+
+			# INTEGRATION: Add planning data context if available
+			if planning_data:
+				project_plan = planning_data.get('projectPlan', {})
+				api_plan = planning_data.get('apiPlanData', {})
+				planning_context = f"""
+
+================================================================================
+IMPORTANT: PLANNING MODULE DATA AVAILABLE - USE FOR ACCURATE COST ESTIMATION
+================================================================================
+The user has already completed the Planning phase. Use this information to provide
+cost estimates aligned with their stated budget and project scope.
+
+PROJECT DETAILS FROM PLANNING PHASE:
+- Building Type: {project_plan.get('buildingType', 'Not specified')}
+- Total Budget: €{project_plan.get('budget', 0):,}
+- Location: {project_plan.get('bundesland', 'Not specified')}, Germany
+- Building Size: {project_plan.get('buildingSize', 'Not specified')} m²
+- Renovation Goals: {', '.join(project_plan.get('goals', ['Not specified']))}
+- Target Start Date: {project_plan.get('startDate', 'Not specified')}
+- Financing Preference: {project_plan.get('financingPreference', 'Not specified')}
+- Known Major Issues: {', '.join(project_plan.get('knownMajorIssues', ['None known']))}
+- Heritage Protection: {project_plan.get('heritageProtection', 'Not specified')}
+- Energy Certificate: {project_plan.get('energyCertificateRating', 'Not specified')}
+"""
+				# Add generated plan phases if available
+				if api_plan.get('plan', {}).get('phases'):
+					phases = api_plan['plan']['phases']
+					planning_context += f"""
+GENERATED RENOVATION PLAN ({len(phases)} Phases):
+"""
+					total_min = 0
+					total_max = 0
+					for i, phase in enumerate(phases[:5], 1):
+						phase_title = phase.get('phase_title', f'Phase {i}')
+						cost_range = phase.get('cost_range', {})
+						cost_min = cost_range.get('min', 0)
+						cost_max = cost_range.get('max', 0)
+						total_min += cost_min
+						total_max += cost_max
+						planning_context += f"  {i}. {phase_title}: €{cost_min:,}-€{cost_max:,}\n"
+					if len(phases) > 5:
+						planning_context += f"  ... and {len(phases) - 5} more phases\n"
+					planning_context += f"\nPlanned Total Cost Range: €{total_min:,} - €{total_max:,}\n"
+
+				planning_context += """
+================================================================================
+INSTRUCTIONS FOR INTEGRATION:
+1. Align cost estimates with the stated budget (€{budget:,})
+2. Ensure costs are realistic for the specified location ({location})
+3. Consider the renovation goals when prioritizing cost categories
+4. Account for known issues in the cost breakdown
+5. Include financing recommendations relevant to their stated preference
+================================================================================
+""".format(
+					budget=project_plan.get('budget', 0),
+					location=project_plan.get('bundesland', 'Germany')
+				)
+				text_prompt += planning_context
+				print(f"Planning context added to prompt ({len(planning_context)} chars)", flush=True)
+				sys.stdout.flush()
 
 			print(f"Text prompt length: {len(text_prompt)} characters", flush=True)
 			sys.stdout.flush()
@@ -511,6 +648,30 @@ class FinancingOptionsView(APIView):
 			full_rag_result = request.data.get('_fullRagResult', None)
 			rag_enabled = request.data.get('_ragEnabled', False)
 
+			# INTEGRATION: Get planning data from Planning module if available
+			planning_data = request.data.get('planning_data', None)
+			if planning_data:
+				print("="*80, flush=True)
+				sys.stdout.flush()
+				print("INTEGRATION: Planning data received for Financing Options!", flush=True)
+				sys.stdout.flush()
+				project_plan = planning_data.get('projectPlan', {})
+				api_plan = planning_data.get('apiPlanData', {})
+				print(f"  Building Type: {project_plan.get('buildingType', 'N/A')}", flush=True)
+				sys.stdout.flush()
+				print(f"  Budget: €{project_plan.get('budget', 'N/A'):,}" if project_plan.get('budget') else "  Budget: N/A", flush=True)
+				sys.stdout.flush()
+				print(f"  Location: {project_plan.get('bundesland', 'N/A')}", flush=True)
+				sys.stdout.flush()
+				print(f"  Goals: {', '.join(project_plan.get('goals', []))}", flush=True)
+				sys.stdout.flush()
+				print(f"  Financing Preference: {project_plan.get('financingPreference', 'N/A')}", flush=True)
+				sys.stdout.flush()
+				print(f"  Has Generated Plan: {'Yes' if api_plan.get('plan') else 'No'}", flush=True)
+				sys.stdout.flush()
+				print("="*80, flush=True)
+				sys.stdout.flush()
+
 			print(f"Original Prompt Length: {len(original_prompt)} characters", flush=True)
 			sys.stdout.flush()
 			print(f"Cost Estimate Total: €{cost_estimate.get('totalEstimatedCost', 0)}", flush=True)
@@ -573,6 +734,7 @@ class FinancingOptionsView(APIView):
 				print("[RAG] Generating COMPREHENSIVE financing options...", flush=True)
 				print(f"[RAG] Including photo analysis: {photo_analysis is not None}", flush=True)
 				print(f"[RAG] Including user answers: {user_answers is not None}", flush=True)
+				print(f"[RAG] Including planning data: {planning_data is not None}", flush=True)
 				sys.stdout.flush()
 
 				financing_options = rag_service.analyze_financing_options_only(
@@ -581,6 +743,7 @@ class FinancingOptionsView(APIView):
 					original_prompt=original_prompt,
 					photo_analysis=photo_analysis,
 					user_answers=user_answers,
+					planning_data=planning_data,  # INTEGRATION: Pass planning data
 					use_cache=False,
 					debug_mode=True
 				)
@@ -1455,6 +1618,38 @@ class SmartPhotoAnalysisView(APIView):
 			# Get uploaded files
 			uploaded_files = request.FILES.getlist('files')
 
+			# INTEGRATION: Get planning data from Planning module if available
+			planning_data = None
+			planning_data_str = request.data.get('planning_data', None)
+			if planning_data_str:
+				try:
+					planning_data = json.loads(planning_data_str)
+					print("="*80, flush=True)
+					sys.stdout.flush()
+					print("INTEGRATION: Planning data received from Planning module!", flush=True)
+					sys.stdout.flush()
+					project_plan = planning_data.get('projectPlan', {})
+					api_plan = planning_data.get('apiPlanData', {})
+					print(f"  Building Type: {project_plan.get('buildingType', 'N/A')}", flush=True)
+					sys.stdout.flush()
+					print(f"  Budget: €{project_plan.get('budget', 'N/A'):,}" if project_plan.get('budget') else "  Budget: N/A", flush=True)
+					sys.stdout.flush()
+					print(f"  Location: {project_plan.get('bundesland', 'N/A')}", flush=True)
+					sys.stdout.flush()
+					print(f"  Goals: {', '.join(project_plan.get('goals', []))}", flush=True)
+					sys.stdout.flush()
+					print(f"  Has Generated Plan: {'Yes' if api_plan.get('plan') else 'No'}", flush=True)
+					sys.stdout.flush()
+					if api_plan.get('plan'):
+						print(f"  Plan Phases: {len(api_plan['plan'].get('phases', []))}", flush=True)
+						sys.stdout.flush()
+					print("="*80, flush=True)
+					sys.stdout.flush()
+				except json.JSONDecodeError as e:
+					print(f"Warning: Failed to parse planning data: {e}", flush=True)
+					sys.stdout.flush()
+					planning_data = None
+
 			print(f"Renovation Type: {renovation_type}", flush=True)
 			sys.stdout.flush()
 			print(f"Uploaded files: {len(uploaded_files)} files", flush=True)
@@ -1498,9 +1693,11 @@ class SmartPhotoAnalysisView(APIView):
 			model = genai.GenerativeModel('gemini-2.5-flash')
 
 			# Build the comprehensive photo analysis prompt
-			analysis_prompt = self._build_photo_analysis_prompt(renovation_type)
+			# INTEGRATION: Pass planning data to enhance prompt with project context
+			analysis_prompt = self._build_photo_analysis_prompt(renovation_type, planning_data)
 
 			print(f"Analysis prompt length: {len(analysis_prompt)} characters", flush=True)
+			print(f"Planning data integrated: {'Yes' if planning_data else 'No'}", flush=True)
 			sys.stdout.flush()
 			print("="*80 + "\n", flush=True)
 			sys.stdout.flush()
@@ -1733,8 +1930,89 @@ class SmartPhotoAnalysisView(APIView):
 				status=status.HTTP_500_INTERNAL_SERVER_ERROR
 			)
 
-	def _build_photo_analysis_prompt(self, renovation_type: str) -> str:
-		"""Build comprehensive prompt for photo analysis and question generation"""
+	def _build_photo_analysis_prompt(self, renovation_type: str, planning_data: dict = None) -> str:
+		"""Build comprehensive prompt for photo analysis and question generation
+
+		Args:
+			renovation_type: Type of renovation (bathroom, kitchen, etc.)
+			planning_data: Optional planning data from Planning module containing
+			               projectPlan and apiPlanData from the planning phase
+		"""
+
+		# INTEGRATION: Build planning context section if planning data is available
+		planning_context = ""
+		if planning_data:
+			project_plan = planning_data.get('projectPlan', {})
+			api_plan = planning_data.get('apiPlanData', {})
+
+			planning_context = f"""
+================================================================================
+IMPORTANT: PLANNING MODULE DATA AVAILABLE
+================================================================================
+The user has already completed the Planning phase. Use this information to provide
+more accurate analysis and cost-aligned questions.
+
+PROJECT DETAILS FROM PLANNING PHASE:
+- Building Type: {project_plan.get('buildingType', 'Not specified')}
+- Budget: €{project_plan.get('budget', 0):,}
+- Location: {project_plan.get('bundesland', 'Not specified')}, Germany
+- Building Size: {project_plan.get('buildingSize', 'Not specified')} m²
+- Renovation Goals: {', '.join(project_plan.get('goals', ['Not specified']))}
+- Target Start Date: {project_plan.get('startDate', 'Not specified')}
+- Financing Preference: {project_plan.get('financingPreference', 'Not specified')}
+- Incentive Interest: {project_plan.get('incentiveIntent', 'Not specified')}
+- Heritage Protection: {project_plan.get('heritageProtection', 'Not specified')}
+- Living During Renovation: {project_plan.get('livingDuringRenovation', 'Not specified')}
+- Energy Certificate Rating: {project_plan.get('energyCertificateRating', 'Not specified')}
+- Known Major Issues: {', '.join(project_plan.get('knownMajorIssues', ['None known']))}
+- Surveys Required: {', '.join(project_plan.get('surveysRequired', ['Not specified']))}
+- Neighbor Impacts: {project_plan.get('neighborImpacts', 'Not specified')}
+"""
+			# Add heating/insulation/windows if available
+			if project_plan.get('heatingSystem'):
+				planning_context += f"- Current Heating System: {project_plan.get('heatingSystem')}\n"
+			if project_plan.get('insulation'):
+				planning_context += f"- Current Insulation: {project_plan.get('insulation')}\n"
+			if project_plan.get('windowsType'):
+				planning_context += f"- Current Windows Type: {project_plan.get('windowsType')}\n"
+
+			# Add generated plan phases if available
+			if api_plan.get('plan', {}).get('phases'):
+				phases = api_plan['plan']['phases']
+				planning_context += f"""
+GENERATED RENOVATION PLAN ({len(phases)} Phases):
+"""
+				for i, phase in enumerate(phases[:5], 1):  # Show first 5 phases
+					phase_title = phase.get('phase_title', f'Phase {i}')
+					phase_duration = phase.get('estimated_duration', 'N/A')
+					phase_cost = phase.get('cost_range', {})
+					cost_min = phase_cost.get('min', 0)
+					cost_max = phase_cost.get('max', 0)
+					planning_context += f"  {i}. {phase_title}: {phase_duration}, €{cost_min:,}-€{cost_max:,}\n"
+
+				if len(phases) > 5:
+					planning_context += f"  ... and {len(phases) - 5} more phases\n"
+
+			# Add permits required if available
+			if api_plan.get('plan', {}).get('permits_required'):
+				permits = api_plan['plan']['permits_required']
+				planning_context += f"""
+PERMITS IDENTIFIED ({len(permits)}):
+"""
+				for permit in permits[:3]:
+					permit_name = permit.get('permit_name', 'Unknown')
+					planning_context += f"  - {permit_name}\n"
+
+			planning_context += """
+================================================================================
+USE THIS PLANNING DATA TO:
+1. Align your photo analysis with the stated budget (€{budget:,})
+2. Focus questions on gaps not covered by planning data
+3. Validate if photo shows conditions matching stated issues
+4. Skip questions about information already provided
+5. Provide more accurate cost estimates using the known budget
+================================================================================
+""".format(budget=project_plan.get('budget', 0))
 
 		# Type-specific analysis instructions
 		type_instructions = {
@@ -1799,7 +2077,7 @@ GENERAL RENOVATION ANALYSIS:
 """)
 
 		prompt = f"""You are an expert German renovation consultant with 20+ years of experience. Analyze these photos of a {renovation_type} space that needs renovation.
-
+{planning_context}
 {specific_instructions}
 
 CRITICAL ANALYSIS TASKS:

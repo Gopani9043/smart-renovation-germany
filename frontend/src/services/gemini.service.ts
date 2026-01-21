@@ -17,21 +17,36 @@ class GeminiService {
   /**
    * Generate cost estimate via backend API
    * @param formData - User's renovation project data
+   * @param planningData - Planning data from Planning module (optional)
    * @returns Cost estimate with breakdown (includes _originalPrompt and _formData)
    */
-  public async generateCostEstimate(formData: FinancingFormData): Promise<CostEstimateResponse> {
+  public async generateCostEstimate(formData: FinancingFormData, planningData?: any): Promise<CostEstimateResponse> {
     const apiUrl = `${this.backendUrl}/financing/cost-estimate/`;
 
     console.log('[Gemini Service] Calling backend API for cost estimation');
     console.log('[Gemini Service] API URL:', apiUrl);
     console.log('[Gemini Service] Form data:', JSON.stringify(formData, null, 2));
+    console.log('[Gemini Service] Planning Data available:', !!planningData);
+    if (planningData) {
+      console.log('[Gemini Service] Planning Data:', {
+        buildingType: planningData.projectPlan?.buildingType,
+        budget: planningData.projectPlan?.budget,
+        goals: planningData.projectPlan?.goals
+      });
+    }
+
+    // INTEGRATION: Include planning data in request body
+    const requestBody = {
+      ...formData,
+      planning_data: planningData || null
+    };
 
     const response = await fetch(apiUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(formData)
+      body: JSON.stringify(requestBody)
     });
 
     console.log('[Gemini Service] Response status:', response.status);
@@ -67,12 +82,14 @@ class GeminiService {
    * - Cost estimate data
    * - Photo analysis results (from Smart Photo Analysis)
    * - User's answers to 15 budget/financing questions
+   * - Planning data from Planning module (if available)
    *
    * @param originalPrompt - Original prompt sent to Gemini
    * @param costEstimate - Cost estimate response from Gemini
    * @param formData - Original form data
    * @param photoAnalysis - Photo analysis results (optional)
    * @param userAnswers - User's answers to budget questions (optional)
+   * @param planningData - Planning data from Planning module (optional)
    * @returns Comprehensive financing options with detailed recommendations
    */
   public async generateFinancingOptions(
@@ -80,7 +97,8 @@ class GeminiService {
     costEstimate: any,
     formData: FinancingFormData,
     photoAnalysis?: any,
-    userAnswers?: Record<string, any>
+    userAnswers?: Record<string, any>,
+    planningData?: any  // INTEGRATION: Planning data from Planning module
   ): Promise<any> {
     const apiUrl = `${this.backendUrl}/financing/financing-options/`;
 
@@ -88,8 +106,16 @@ class GeminiService {
     console.log('[Gemini Service] API URL:', apiUrl);
     console.log('[Gemini Service] Photo Analysis available:', !!photoAnalysis);
     console.log('[Gemini Service] User Answers available:', !!userAnswers);
+    console.log('[Gemini Service] Planning Data available:', !!planningData);
     if (userAnswers) {
       console.log('[Gemini Service] User Answers count:', Object.keys(userAnswers).length);
+    }
+    if (planningData) {
+      console.log('[Gemini Service] Planning Data:', {
+        buildingType: planningData.projectPlan?.buildingType,
+        budget: planningData.projectPlan?.budget,
+        goals: planningData.projectPlan?.goals
+      });
     }
 
     const response = await fetch(apiUrl, {
@@ -102,7 +128,8 @@ class GeminiService {
         cost_estimate: costEstimate,
         form_data: formData,
         photo_analysis: photoAnalysis || null,
-        user_answers: userAnswers || null
+        user_answers: userAnswers || null,
+        planning_data: planningData || null  // INTEGRATION: Pass planning data
       })
     });
 
