@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('core', '0010_alter_project_budget'),
+        ('core', '0003_contractor_ai_description'),
     ]
 
     operations = [

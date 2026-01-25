@@ -19,7 +19,7 @@ from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 
-from core.services.gemini_service import GeminiService
+from core.services.gemini_service_finance import GeminiService
 from core.services.prompt_builder import PromptBuilder
 from core.services.gemini_image_service import GeminiImageService
 from core.services.financing_rag_service import get_financing_rag_service
