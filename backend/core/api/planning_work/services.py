@@ -15,7 +15,7 @@ class GeminiService:
     def __init__(self):
         """Initialize the Gemini service with API key"""
         api_key = os.getenv('GEMINI_API_KEY')
-
+        
         if not api_key:
             api_key = settings.GEMINI_API_KEY
         if not api_key:
@@ -23,6 +23,7 @@ class GeminiService:
         genai.configure(api_key=api_key)
         # Using gemini-2.5-flash for Planning module
         self.model = genai.GenerativeModel('gemini-2.5-flash')
+        self.model = genai.GenerativeModel('gemini-2.5-pro')
 
     def generate_next_question(self, current_answers: Dict[str, Any]) -> Dict[str, Any]:
         """

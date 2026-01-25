@@ -5,7 +5,7 @@ from rest_framework.response import Response
 from django.views.decorators.csrf import csrf_exempt
 import logging
 import os
-from core.models import RenovationPlan
+from core.models import RenovationPlan, Project
 
 from .serializers import (
     RenovationPlanRequestSerializer, 
@@ -111,19 +111,29 @@ def generate_renovation_plan(request):
                 }
                 
                 if 'budget' in input_data:
-                    input_data['budget'] = float(input_data['budget'])  
+                    input_data['budget'] = float(input_data['budget'])
+                
+                # Get project_id from request if provided
+                project_id = request.data.get('project_id')
+                project = None
+                if project_id:
+                    try:
+                        project = Project.objects.get(id=project_id, user=user)
+                    except Project.DoesNotExist:
+                        logger.warning(f"Project with ID {project_id} not found for user {user.id}")
                 # Create the renovation plan record
                 saved_plan = RenovationPlan.objects.create(
                     user=request.user if request.user.is_authenticated else User.objects.first(),
+                    project=project,
                     plan_name=f"Renovation Plan - {input_data.get('building_type', 'Unknown')}",
                     plan_data=result.get('plan'),
                     input_data=input_data,
                     status='generated'
                 )
-                
+
                 # Add the saved plan ID to the response
                 result['saved_plan_id'] = saved_plan.id
-                logger.info(f"Plan saved with ID: {saved_plan.id}")
+                logger.info(f"Plan saved with ID: {saved_plan.id} for project: {project_id}")
 
         return Response(result, status=status.HTTP_200_OK)
             
@@ -148,3 +158,78 @@ def get_renovation_types(request):
 @permission_classes([AllowAny])
 def api_health_check(request):
     return Response({'success': True, 'message': 'Renovation API is running'})
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_renovation_plans(request):
+    """
+    Get all renovation plans for the authenticated user
+    Endpoint: GET /api/renovation/plans/
+    """
+    try:
+        user = request.user
+        plans = RenovationPlan.objects.filter(user=user).order_by('-created_at')
+        
+        # Serialize the plans
+        serialized_plans = []
+        for plan in plans:
+            serialized_plans.append({
+                'id': plan.id,
+                'plan_name': plan.plan_name,
+                'plan_data': plan.plan_data,
+                'input_data': plan.input_data,
+                'status': plan.status,
+                'project_id': plan.project.id if plan.project else None,
+                'project_name': plan.project.name if plan.project else None,
+                'created_at': plan.created_at.isoformat(),
+                'updated_at': plan.updated_at.isoformat(),
+            })
+        
+        return Response(serialized_plans, status=status.HTTP_200_OK)
+    except Exception as e:
+        logger.error(f"Error fetching renovation plans: {e}")
+        return Response(
+            {'error': 'Failed to fetch renovation plans'},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        )
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def get_renovation_plan_by_project(request, project_id):
+    """
+    Get the most recent renovation plan for a specific project
+    Endpoint: GET /api/renovation/plans/project/<project_id>/
+    """
+    try:
+        user = request.user
+        plan = RenovationPlan.objects.filter(
+            user=user,
+            project_id=project_id
+        ).order_by('-created_at').first()
+        
+        if not plan:
+            return Response(
+                {'error': 'No renovation plan found for this project'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Serialize the plan
+        serialized_plan = {
+            'id': plan.id,
+            'plan_name': plan.plan_name,
+            'plan_data': plan.plan_data,
+            'input_data': plan.input_data,
+            'status': plan.status,
+            'project_id': plan.project.id if plan.project else None,
+            'project_name': plan.project.name if plan.project else None,
+            'created_at': plan.created_at.isoformat(),
+            'updated_at': plan.updated_at.isoformat(),
+        }
+        
+        return Response(serialized_plan, status=status.HTTP_200_OK)
+    except Exception as e:
+        logger.error(f"Error fetching renovation plan for project {project_id}: {e}")
+        return Response(
+            {'error': 'Failed to fetch renovation plan'},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR
+        )

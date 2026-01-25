@@ -34,4 +34,16 @@ urlpatterns = [
         name='health_check'
     ),
     
+    path(
+        'plans/',
+        views.get_renovation_plans,
+        name='get_plans'
+    ),
+    
+    path(
+        'plans/project/<int:project_id>/',
+        views.get_renovation_plan_by_project,
+        name='get_plan_by_project'
+    ),
+    
 ]

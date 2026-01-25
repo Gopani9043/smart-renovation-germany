@@ -53,12 +53,14 @@ Copy `backend/.env.example` to `backend/.env` and configure:
 # Google Gemini API Key (for text operations)
 GEMINI_API_KEY=your_gemini_api_key_here
 
+# Google Places API Key (for contractor discovery)
+GOOGLE_PLACES_API_KEY=your_google_places_api_key_here
+
 # Google Cloud Project ID (for image generation)
 GOOGLE_CLOUD_PROJECT_ID=your_project_id_here
 
 # Google Cloud Location
 GOOGLE_CLOUD_LOCATION=us-central1
-
 
 # Imagen Model
 VERTEX_AI_IMAGEN_MODEL=imagen-3.0-generate-001

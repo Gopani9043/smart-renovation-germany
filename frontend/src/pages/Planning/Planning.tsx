@@ -47,7 +47,6 @@ interface ApiPlanResponse {
     // ... other fields
   } | null;
   error?: string;
-  // ... other fields
 }
 
 export function Planning() {
@@ -66,6 +65,7 @@ export function Planning() {
     const result = await apiRequest<ApiPlanResponse>("/renovation/generate-plan/", {
       method: "POST",
       body: JSON.stringify({
+        project_id: selectedProject?.id,
         building_type: planData.buildingType,
         budget: planData.budget,
         location: planData.bundesland,

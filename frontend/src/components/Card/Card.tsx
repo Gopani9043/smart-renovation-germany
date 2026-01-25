@@ -36,16 +36,13 @@ export const CardHeader = ({
 // Card Title component
 export const CardTitle = ({
   className,
-  children,
   ...props
 }: React.HTMLAttributes<HTMLHeadingElement>) => {
   return (
     <h4
       className={cn("text-xl font-bold leading-none", className)}
       {...props}
-    >
-      {children}
-    </h4>
+    />
   );
 };
 
@@ -78,7 +75,7 @@ export const CardContent = ({
   className,
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => {
-  return <div className={cn("px-6 py-2", className)} {...props} />;
+  return <div className={cn("px-6 py-6", className)} {...props} />;
 };
 
 // Card Footer component

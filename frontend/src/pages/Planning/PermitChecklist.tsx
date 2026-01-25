@@ -1,4 +1,6 @@
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/Card/Card';
+import { Checkbox } from '../../components/Input/Checkbox';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '../../components/Card/HoverCard';
 import { Info } from 'lucide-react';
 
 interface Permit {
@@ -34,7 +36,14 @@ export function PermitChecklist({ permits = [] }: PermitChecklistProps) {
             <div className="flex-1">
               <label htmlFor={permit.id} className="text-sm font-medium cursor-pointer flex items-center gap-2">
                 {permit.name}
-                <Info className="w-4 h-4 text-gray-400" />
+                <HoverCard>
+                  <HoverCardTrigger>
+                    <Info className="w-4 h-4 text-gray-400 hover:text-gray-600" />
+                  </HoverCardTrigger>
+                  <HoverCardContent className="w-80">
+                    <p className="text-sm">{permit.description}</p>
+                  </HoverCardContent>
+                </HoverCard>
               </label>
               <p className="text-xs text-gray-600 mt-1">{permit.description}</p>
             </div>
