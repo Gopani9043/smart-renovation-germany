@@ -10,7 +10,9 @@ import MatchingStep from "./MatchingStep";
 import MatchingStepV2 from "./MatchingStepV2";
 import InviteStep from "./InviteStep";
 import CommunicateStep from "./CommunicateStep";
+import NoPlanScreen from "./NoPlanScreen";
 import {contractingPlanningApi} from "../../services/contractingPlanning";
+import {renovationPlanApi} from "../../services/renovationPlan";
 
 const STEPS: StepperStep[] = [
     {id: 1, label: "Planning"},
@@ -24,16 +26,42 @@ const Contracting: React.FC = () => {
     const navigate = useNavigate();
     const [activeStep, setActiveStep] = useState(1);
     const [isLoadingStep, setIsLoadingStep] = useState(true);
+    const [hasPlan, setHasPlan] = useState<boolean | null>(null);
+    const [isCheckingPlan, setIsCheckingPlan] = useState(true);
     const [selectedContractors, setSelectedContractors] = useState<Set<number>>(new Set());
     const [customRequirements, setCustomRequirements] = useState<{description: string; files: File[]}>({
         description: "",
         files: []
     });
 
-    // Load the saved step on mount
+    // Check if a renovation plan exists for the project
+    useEffect(() => {
+        const checkPlanExists = async () => {
+            if (!selectedProject?.id) {
+                setIsCheckingPlan(false);
+                return;
+            }
+
+            setIsCheckingPlan(true);
+            try {
+                const plan = await renovationPlanApi.getByProjectId(selectedProject.id);
+                setHasPlan(plan !== null);
+            } catch (error) {
+                console.error("Error checking for renovation plan:", error);
+                // On error, assume no plan exists to be safe
+                setHasPlan(false);
+            } finally {
+                setIsCheckingPlan(false);
+            }
+        };
+
+        checkPlanExists();
+    }, [selectedProject?.id]);
+
+    // Load the saved step on mount (only if plan exists)
     useEffect(() => {
         const loadSavedStep = async () => {
-            if (!selectedProject?.id) return;
+            if (!selectedProject?.id || hasPlan === false) return;
 
             setIsLoadingStep(true);
             try {
@@ -50,7 +78,7 @@ const Contracting: React.FC = () => {
         };
 
         loadSavedStep();
-    }, [selectedProject?.id]);
+    }, [selectedProject?.id, hasPlan]);
 
     // Save step whenever it changes
     useEffect(() => {
@@ -153,14 +181,19 @@ const Contracting: React.FC = () => {
         );
     }
 
-    // Show loading state while fetching saved step
-    if (isLoadingStep) {
+    // Show loading state while checking for plan
+    if (isCheckingPlan || isLoadingStep) {
         return (
             <div className="flex items-center justify-center py-16">
                 <Loader2 className="w-8 h-8 text-emerald-600 animate-spin" />
                 <Text className="ml-3 text-gray-600">Loading...</Text>
             </div>
         );
+    }
+
+    // Show NoPlanScreen if no renovation plan exists
+    if (hasPlan === false) {
+        return <NoPlanScreen projectName={selectedProject.name} />;
     }
 
     return (

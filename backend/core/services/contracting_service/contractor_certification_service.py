@@ -106,15 +106,19 @@ class ContractorCertificationService:
         if not contractors:
             return contractors
         
-        # Step 1: Find email lists using Hunter.io (one by one)
-        logger.info(f"🔍 Finding emails for {len(contractors)} contractors using Hunter.io...")
-        for contractor in contractors:
-            emails_list = self._find_emails_with_hunter(contractor)
-            if emails_list:
-                contractor['_hunter_emails'] = emails_list
-        
-        contractors_with_emails = sum(1 for c in contractors if c.get('_hunter_emails'))
-        logger.info(f"📧 Found emails for {contractors_with_emails}/{len(contractors)} contractors via Hunter.io")
+        # Step 1: Find email lists using Hunter.io (one by one) - Skip if no API key
+        if self.hunter_api_key:
+            logger.info(f"🔍 Finding emails for {len(contractors)} contractors using Hunter.io...")
+            for contractor in contractors:
+                emails_list = self._find_emails_with_hunter(contractor)
+                if emails_list:
+                    contractor['_hunter_emails'] = emails_list
+            
+            contractors_with_emails = sum(1 for c in contractors if c.get('_hunter_emails'))
+            logger.info(f"📧 Found emails for {contractors_with_emails}/{len(contractors)} contractors via Hunter.io")
+        else:
+            logger.info(f"⏭️ Skipping Hunter.io email search (API key not configured)")
+            contractors_with_emails = 0
         
         # Step 2: Batch analyze certifications AND select best emails with Gemini
         prompt = self._build_enrichment_prompt(contractors)
