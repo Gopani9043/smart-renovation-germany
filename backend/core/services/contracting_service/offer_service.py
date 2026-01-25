@@ -4,8 +4,8 @@ Offer Service - Handles offer extraction, analysis, and comparison
 import os
 import json
 import logging
-from typing import Dict, List, Optional, Tuple, Any
-from datetime import datetime, date
+from typing import Dict, List, Optional, Any
+from datetime import datetime
 from decimal import Decimal
 from django.conf import settings
 from django.utils import timezone
@@ -18,7 +18,7 @@ from core.models import (
     Contractor
 )
 from core.services.gemini_service.gemini_service import get_gemini_service
-from core.services.gmail_service import GmailService
+from core.services.contracting_service.gmail_service import GmailService
 import google.generativeai as genai
 
 logger = logging.getLogger(__name__)

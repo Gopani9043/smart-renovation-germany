@@ -6,8 +6,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
-from django.utils import timezone
-from core.services.gmail_service import GmailService
+from core.services.contracting_service.gmail_service import GmailService
 from core.models import EmailCredential
 
 logger = logging.getLogger(__name__)

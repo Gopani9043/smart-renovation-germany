@@ -8,13 +8,10 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 import logging
-from typing import List, Dict, Set
 
 from core.services.google_places_v1_service import GooglePlacesV1Service
-from core.services.gemini_places_query_service import GeminiPlacesQueryService
-from core.services.gemini_role_derivation_service import GeminiRoleDerivationService
-from core.services.contractor_certification_service import ContractorCertificationService
-from core.services.contractor_cache_service import ContractorCacheService
+from core.services.gemini_service.gemini_role_derivation_service import GeminiRoleDerivationService
+from core.services.contracting_service.contractor_cache_service import ContractorCacheService
 from core.api.contracting.contractor_matching_views import ContractorMatchingGeminiService
 
 logger = logging.getLogger(__name__)

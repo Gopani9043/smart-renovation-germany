@@ -12,8 +12,8 @@ from decimal import Decimal
 
 from core.models.contractor import Contractor
 from core.services.google_places_v1_service import GooglePlacesV1Service
-from core.services.gemini_places_query_service import GeminiPlacesQueryService
-from core.services.contractor_certification_service import ContractorCertificationService
+from core.services.gemini_service.gemini_places_query_service import GeminiPlacesQueryService
+from core.services.contracting_service.contractor_certification_service import ContractorCertificationService
 
 logger = logging.getLogger(__name__)
 

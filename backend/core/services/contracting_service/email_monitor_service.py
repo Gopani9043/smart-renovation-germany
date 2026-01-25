@@ -2,7 +2,7 @@
 Email Monitor Service - Automatically checks for new contractor emails
 """
 import logging
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List
 from datetime import datetime
 from django.utils import timezone
 from django.contrib.auth.models import User
@@ -11,12 +11,10 @@ from core.models import (
     ContractingPlanning,
     EmailCredential,
     Contractor,
-    Message,
     MessageAction,
-    ContractorOffer,
     ProcessedEmail
 )
-from core.services.gmail_service import GmailService
+from core.services.contracting_service.gmail_service import GmailService
 from core.services.contracting_service.offer_service import OfferService
 from core.services.contracting_service.conversation_agent import ConversationAgent
 

@@ -2,14 +2,11 @@
 Send Invitations View - Send invitation emails to contractors via Gmail
 """
 import logging
-import io
-from django.http import HttpResponse
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.parsers import JSONParser
-from django.utils import timezone
 from core.models import Project, ContractingPlanning, Contractor, SentEmail, EmailCredential, Message
-from core.services.gmail_service import GmailService
+from core.services.contracting_service.gmail_service import GmailService
 
 logger = logging.getLogger(__name__)
 

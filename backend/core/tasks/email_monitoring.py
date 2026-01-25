@@ -4,7 +4,7 @@ Email Monitoring Task - Background task that polls Gmail for new contractor emai
 import logging
 from django.utils import timezone
 
-from core.services.email_monitor_service import EmailMonitorService
+from core.services.contracting_service.email_monitor_service import EmailMonitorService
 
 logger = logging.getLogger(__name__)
 

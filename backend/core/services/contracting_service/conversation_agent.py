@@ -19,7 +19,7 @@ from core.models import (
     OfferAnalysis
 )
 from core.services.gemini_service.gemini_service import get_gemini_service
-from core.services.gmail_service import GmailService
+from core.services.contracting_service.gmail_service import GmailService
 from core.services.contracting_service.offer_service import OfferService, convert_to_serializable
 import google.generativeai as genai
 
