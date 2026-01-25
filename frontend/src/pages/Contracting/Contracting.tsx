@@ -3,11 +3,11 @@ import React, {useState, useEffect} from "react";
 import Text from "../../components/Text/Text";
 import {useProject} from "../../contexts/ProjectContext";
 import {useNavigate} from "react-router-dom";
-import {Contractor} from "../../services/contractors";
 import {ArrowLeft, Loader2} from "lucide-react";
 import Stepper, {StepperStep} from "../../components/Stepper/Stepper";
 import PlanningSourceStep from "./PlanningSourceStep";
 import MatchingStep from "./MatchingStep";
+import MatchingStepV2 from "./MatchingStepV2";
 import InviteStep from "./InviteStep";
 import CommunicateStep from "./CommunicateStep";
 import {contractingPlanningApi} from "../../services/contractingPlanning";
@@ -24,7 +24,6 @@ const Contracting: React.FC = () => {
     const navigate = useNavigate();
     const [activeStep, setActiveStep] = useState(1);
     const [isLoadingStep, setIsLoadingStep] = useState(true);
-    const [contractors, setContractors] = useState<Contractor[]>([]);
     const [selectedContractors, setSelectedContractors] = useState<Set<number>>(new Set());
     const [customRequirements, setCustomRequirements] = useState<{description: string; files: File[]}>({
         description: "",
@@ -80,10 +79,6 @@ const Contracting: React.FC = () => {
         });
     };
 
-    const handleContractorsLoaded = (loadedContractors: Contractor[]) => {
-        setContractors(loadedContractors);
-    };
-
     const handleRequirementsChange = (description: string, files: File[]) => {
         setCustomRequirements({description, files});
     };
@@ -111,19 +106,17 @@ const Contracting: React.FC = () => {
                 );
             case 2:
                 return (
-                    <MatchingStep
+                    <MatchingStepV2
                         selectedProject={selectedProject}
                         selectedContractors={selectedContractors}
                         onContractorToggle={toggleContractorSelection}
                         onStepChange={setActiveStep}
-                        onContractorsLoaded={handleContractorsLoaded}
                     />
                 );
             case 3:
                 return (
                     <InviteStep
                         selectedProject={selectedProject}
-                        contractors={contractors}
                         selectedContractors={selectedContractors}
                         onStepChange={setActiveStep}
                     />
@@ -132,7 +125,6 @@ const Contracting: React.FC = () => {
                 return (
                     <CommunicateStep
                         selectedProject={selectedProject}
-                        contractors={contractors}
                         selectedContractors={selectedContractors}
                         onStepChange={setActiveStep}
                     />

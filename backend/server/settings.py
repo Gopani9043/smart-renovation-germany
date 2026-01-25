@@ -193,6 +193,16 @@ REST_FRAMEWORK = {
 # Do NOT hardcode secrets in source control. For local development you can
 # create a backend/.env file (gitignored) with GOOGLE_API_KEY=your_key_here.
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", GOOGLE_API_KEY)
+
+# Hunter.io API Key for email discovery
+# Get your API key from https://hunter.io/
+HUNTER_API_KEY = os.getenv("HUNTER_API_KEY")
+
+# Google Places API (New) v1 Configuration
+# For contractor discovery using Google Places API
+GOOGLE_PLACES_API_KEY = os.getenv("GOOGLE_PLACES_API_KEY")
+GOOGLE_PLACES_API_V1_ENDPOINT = "https://places.googleapis.com/v1"
 
 # Gmail API Configuration for OAuth and Email Sending
 # Get these credentials from Google Cloud Console

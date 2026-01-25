@@ -1,4 +1,5 @@
 from django.db import models
+from django.utils import timezone
 
 
 class Contractor(models.Model):
@@ -11,6 +12,36 @@ class Contractor(models.Model):
 	phone = models.CharField("Phone", max_length=20, blank=True)
 	website = models.URLField("Website", blank=True)
 	email = models.EmailField("Email", blank=True)
+	
+	# Google Places Integration
+	place_id = models.CharField(
+		"Google Place ID",
+		max_length=255,
+		blank=True,
+		null=True,
+		unique=True,
+		db_index=True,
+		help_text="Unique identifier from Google Places API"
+	)
+	latitude = models.DecimalField(
+		"Latitude",
+		max_digits=10,
+		decimal_places=7,
+		null=True,
+		blank=True
+	)
+	longitude = models.DecimalField(
+		"Longitude",
+		max_digits=10,
+		decimal_places=7,
+		null=True,
+		blank=True
+	)
+	last_updated = models.DateTimeField(
+		"Last Updated",
+		auto_now=True,
+		help_text="Last time this contractor data was updated"
+	)
 
 	# Business Information
 	price_range = models.CharField("Price Range", max_length=50, blank=True)
@@ -47,6 +78,22 @@ class Contractor(models.Model):
 		max_length=500,
 		blank=True,
 		help_text="Comma-separated list of project types (e.g., 'kitchen,bathroom,plumbing')",
+	)
+	
+	# Certification Signals (from AI enrichment)
+	certification_signals = models.JSONField(
+		"Certification Signals",
+		null=True,
+		blank=True,
+		help_text="AI-enriched certification data (HWK, Meisterbetrieb, KfW, etc.)"
+	)
+	
+	# AI-Generated Description
+	ai_description = models.CharField(
+		"AI Description",
+		max_length=200,
+		blank=True,
+		help_text="Short AI-generated description of contractor services"
 	)
 
 	class Meta:

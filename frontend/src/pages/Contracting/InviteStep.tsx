@@ -3,7 +3,7 @@ import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
 import Placeholder from "@tiptap/extension-placeholder";
-import { Contractor } from "../../services/contractors";
+import { Contractor, contractorApi } from "../../services/contractors";
 import { Project } from "../../services/projects";
 import { 
 	contractingPlanningApi, 
@@ -33,14 +33,12 @@ import {
 
 interface InviteStepProps {
 	selectedProject: Project;
-	contractors: Contractor[];
 	selectedContractors: Set<number>;
 	onStepChange: (step: number) => void;
 }
 
 const InviteStep: React.FC<InviteStepProps> = ({
 	selectedProject,
-	contractors,
 	selectedContractors,
 	onStepChange,
 }) => {
@@ -52,6 +50,10 @@ const InviteStep: React.FC<InviteStepProps> = ({
 	const [isModifyingEmail, setIsModifyingEmail] = useState(false);
 	const [modifyError, setModifyError] = useState<string | null>(null);
 	const [excludedFileIds, setExcludedFileIds] = useState<Set<number>>(new Set());
+	
+	// Contractors state - fetch by selected IDs
+	const [contractors, setContractors] = useState<Contractor[]>([]);
+	const [isLoadingContractors, setIsLoadingContractors] = useState(true);
 	
 	// Gmail authentication state
 	const [showAuthModal, setShowAuthModal] = useState(false);
@@ -80,6 +82,31 @@ const InviteStep: React.FC<InviteStepProps> = ({
 			},
 		},
 	});
+
+	// Fetch contractors by selected IDs
+	useEffect(() => {
+		const fetchContractors = async () => {
+			if (selectedContractors.size === 0) {
+				setContractors([]);
+				setIsLoadingContractors(false);
+				return;
+			}
+
+			setIsLoadingContractors(true);
+			try {
+				const contractorIds = Array.from(selectedContractors);
+				const data = await contractorApi.getByIds(contractorIds);
+				setContractors(data);
+			} catch (err) {
+				console.error("Failed to load contractors:", err);
+				setError(err instanceof Error ? err.message : "Failed to load contractor details");
+			} finally {
+				setIsLoadingContractors(false);
+			}
+		};
+
+		fetchContractors();
+	}, [selectedContractors]);
 
 	// Generate invitation content on mount
 	useEffect(() => {
@@ -304,17 +331,20 @@ const InviteStep: React.FC<InviteStepProps> = ({
 		);
 	};
 
-	if (isGenerating) {
+	if (isGenerating || isLoadingContractors) {
 		return (
 			<div className="flex flex-col items-center justify-center py-16">
 				<div className="relative">
 					<Loader2 className="w-16 h-16 animate-spin text-emerald-600 mb-6" />
 				</div>
 				<Heading level={2} className="text-2xl mb-3 text-center">
-					Drafting Your Invitation
+					{isLoadingContractors ? "Loading Contractor Details" : "Drafting Your Invitation"}
 				</Heading>
 				<Text className="text-gray-600 text-center max-w-lg">
-					Our AI is personalizing invitation emails and generating a professional plan for your selected contractors.
+					{isLoadingContractors 
+						? "Fetching information about your selected contractors..."
+						: "Our AI is personalizing invitation emails and generating a professional plan for your selected contractors."
+					}
 				</Text>
 			</div>
 		);

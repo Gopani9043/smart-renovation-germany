@@ -47,6 +47,17 @@ export const contractorApi = {
 
 		return apiRequest<Contractor[]>(`/contracting/contractors/?${params.toString()}`);
 	},
+
+	async getByIds(contractorIds: number[]): Promise<Contractor[]> {
+		if (!contractorIds || contractorIds.length === 0) {
+			return [];
+		}
+
+		const params = new URLSearchParams();
+		params.append("ids", contractorIds.join(","));
+
+		return apiRequest<Contractor[]>(`/contracting/contractors/?${params.toString()}`);
+	},
 };
 
 

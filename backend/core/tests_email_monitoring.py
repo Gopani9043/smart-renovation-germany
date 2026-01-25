@@ -367,3 +367,4 @@ class IntegrationTestCase(TestCase):
         
         # Note: This test may need adjustment based on mocking strategy
         self.assertGreaterEqual(stats['emails_found'], 0)
+

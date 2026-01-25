@@ -336,3 +336,4 @@ class EmailMonitorService:
         except Exception as e:
             logger.error(f"Error creating ProcessedEmail record: {str(e)}", exc_info=True)
             # Don't raise - email was already processed successfully
+

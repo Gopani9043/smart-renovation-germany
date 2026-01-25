@@ -11,6 +11,7 @@ urlpatterns = [
 	path("", include("core.api.auth.urls")),
 	path("contracting/", include("core.api.contracting.urls")),
 	path("gmail/", include("core.api.gmail.urls")),
+	path("places/", include("core.api.places.urls")),
     path('renovation/', include('core.api.planning_work.urls')),
     path('chatbot/', include('core.api.chatbot.url')),
 ]

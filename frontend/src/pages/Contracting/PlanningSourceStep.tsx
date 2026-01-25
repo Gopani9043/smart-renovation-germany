@@ -36,47 +36,45 @@ const PlanningSourceStep: React.FC<PlanningSourceStepProps> = ({
   const [existingPlanning, setExistingPlanning] =
     useState<ContractingPlanningResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isImporting, setIsImporting] = useState(false);
   const [userAnswers, setUserAnswers] = useState<UserAnswers>({});
 
-  // Load existing planning requirements on mount or when project changes
+  // Automatically import from planning module on mount
   useEffect(() => {
-    const loadExistingPlanning = async () => {
+    const autoImportFromPlanning = async () => {
       if (!selectedProject.id) {
         setIsLoading(false);
         return;
       }
 
       setIsLoading(true);
+      setError(null);
+
       try {
-        const planning = await contractingPlanningApi.getRequirements(
+        const planning = await contractingPlanningApi.importFromPlanning(
           selectedProject.id
         );
 
         if (planning) {
           setExistingPlanning(planning);
-          setDescription(planning.description);
+          setDescription(planning.description || "");
           setUserAnswers(planning.user_answers || {});
 
-          // If planning exists with questions, show questions stage
-          if (planning.ai_questions && planning.ai_questions.length > 0) {
-            setShowSubStage(true);
-            setShowQuestionsStage(true);
-          } else if (planning.description) {
-            // If only description exists, show sub-stage
-            setShowSubStage(true);
-          }
+          // Automatically navigate to Contractor Matching Screen (step 2)
+          onStepChange(2);
         }
       } catch (err) {
-        console.error("Failed to load existing planning:", err);
-        // Don't show error to user - just means no planning exists yet
-      } finally {
+        console.error("Failed to import planning:", err);
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Failed to import planning data. Please try again."
+        );
         setIsLoading(false);
       }
     };
 
-    loadExistingPlanning();
-  }, [selectedProject.id]);
+    autoImportFromPlanning();
+  }, [selectedProject.id, onStepChange]);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files) {
@@ -182,142 +180,52 @@ const PlanningSourceStep: React.FC<PlanningSourceStepProps> = ({
     setUploadedFiles([]);
   };
 
-  // Show loading state while fetching existing data
+  // Show loading state while automatically importing from planning
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-12">
-        <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
-        <Text className="ml-3 text-gray-600">
-          Loading planning requirements...
-        </Text>
+      <div className="flex flex-col items-center justify-center py-12 space-y-4">
+        <Loader2 className="w-12 h-12 animate-spin text-emerald-600" />
+        <div className="text-center">
+          <Heading level={3} className="text-xl mb-2 text-gray-900">
+            Importing Your Renovation Plan
+          </Heading>
+          <Text className="text-gray-600">
+            We're gathering your project details to find the perfect contractors...
+          </Text>
+        </div>
       </div>
     );
   }
 
-  const handleImportFromPlanning = async () => {
-    if (!selectedProject.id) return;
-
-    setIsImporting(true);
-    setError(null);
-
-    try {
-      const planning = await contractingPlanningApi.importFromPlanning(
-        selectedProject.id
-      );
-
-      if (planning) {
-        setExistingPlanning(planning);
-        setDescription(planning.description || "");
-        setUserAnswers(planning.user_answers || {});
-
-        // Skip questions stage when importing from planning - go directly to Matching step
-        onStepChange(2);
-      }
-    } catch (err) {
-      console.error("Failed to import planning:", err);
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Failed to import planning. Please try again."
-      );
-    } finally {
-      setIsImporting(false);
-    }
-  };
-
-  return (
-    <div className="space-y-6">
-      {/* Main Call to Action */}
-      <div
-        className={`transition-all duration-500 ${
-          showSubStage
-            ? "opacity-0 -translate-x-8 h-0 overflow-hidden"
-            : "opacity-100 translate-x-0"
-        }`}
-      >
-        <div>
-          {/* Header Section */}
-          <div className="mb-8">
-            <Heading level={2} className="text-2xl sm:text-3xl mb-3 text-gray-900">
-              Let's Find the Right Contractors for Your Project
-            </Heading>
-            <Text className="text-gray-600 text-sm sm:text-base leading-relaxed">
-              We'll use your existing renovation plan to match you with qualified contractors who can bring your vision to life.
-            </Text>
-          </div>
-
-          {/* Info Card */}
-          <div className="bg-gradient-to-br from-emerald-50 to-teal-50 border-2 border-emerald-200 rounded-xl p-6 sm:p-8 mb-6">
-            <div className="flex items-start gap-4 mb-6">
-              <div className="flex-shrink-0 w-12 h-12 bg-emerald-500 rounded-lg flex items-center justify-center shadow-md">
-                <FileText className="w-6 h-6 text-white" />
-              </div>
-              <div className="flex-1">
-                <Heading level={3} className="text-lg sm:text-xl mb-2 text-gray-900">
-                  Import from Planning Module
-                </Heading>
-                <Text className="text-gray-600 text-sm sm:text-base leading-relaxed">
-                  We'll pull your project details from the planning module and use them to find contractors that match your specific needs and requirements.
-                </Text>
-              </div>
+  // Show error state if import fails
+  if (error) {
+    return (
+      <div className="space-y-6">
+        <div className="bg-red-50 border-2 border-red-200 rounded-xl p-6">
+          <div className="flex items-start gap-4 mb-4">
+            <div className="flex-shrink-0 w-12 h-12 bg-red-500 rounded-lg flex items-center justify-center">
+              <FileText className="w-6 h-6 text-white" />
             </div>
-
-            {/* What happens next */}
-            <div className="space-y-3 ml-16">
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-6 h-6 bg-emerald-500 rounded-full flex items-center justify-center mt-0.5">
-                  <CheckCircle2 className="w-4 h-4 text-white" />
-                </div>
-                <Text className="text-gray-700 text-sm">
-                  Import your project details and requirements
-                </Text>
-              </div>
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-6 h-6 bg-emerald-500 rounded-full flex items-center justify-center mt-0.5">
-                  <CheckCircle2 className="w-4 h-4 text-white" />
-                </div>
-                <Text className="text-gray-700 text-sm">
-                  Match with qualified contractors
-                </Text>
-              </div>
-              <div className="flex items-start gap-3">
-                <div className="flex-shrink-0 w-6 h-6 bg-emerald-500 rounded-full flex items-center justify-center mt-0.5">
-                  <CheckCircle2 className="w-4 h-4 text-white" />
-                </div>
-                <Text className="text-gray-700 text-sm">
-                  Review and connect with the best matches
-                </Text>
-              </div>
-            </div>
-          </div>
-
-          {/* Error Message */}
-          {error && (
-            <div className="bg-red-50 border-l-4 border-red-500 rounded-r-lg p-4 mb-6">
+            <div>
+              <Heading level={3} className="text-lg text-red-900 mb-2">
+                Unable to Import Planning Data
+              </Heading>
               <Text className="text-red-800 text-sm">{error}</Text>
             </div>
-          )}
-
-          {/* Primary CTA Button */}
+          </div>
           <button
-            onClick={handleImportFromPlanning}
-            disabled={isImporting}
-            className="w-full bg-gradient-to-r from-emerald-600 to-emerald-500 text-white px-6 py-4 rounded-xl font-semibold text-base sm:text-lg hover:from-emerald-700 hover:to-emerald-600 transition-all disabled:from-gray-400 disabled:to-gray-400 disabled:cursor-not-allowed shadow-lg shadow-emerald-500/30 hover:shadow-xl hover:shadow-emerald-500/40 flex items-center justify-center gap-3"
+            onClick={() => window.location.reload()}
+            className="bg-red-600 text-white px-6 py-3 rounded-lg font-medium hover:bg-red-700 transition-colors"
           >
-            {isImporting ? (
-              <>
-                <Loader2 className="w-5 h-5 animate-spin" />
-                <span>Importing your plan...</span>
-              </>
-            ) : (
-              <>
-                <span>Continue with My Renovation Plan</span>
-                <ArrowRight className="w-5 h-5" />
-              </>
-            )}
+            Try Again
           </button>
         </div>
       </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
 
       {/* Sub-Stage - Custom Requirements Form */}
       <div

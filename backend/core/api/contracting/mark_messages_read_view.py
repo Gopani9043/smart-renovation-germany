@@ -53,3 +53,4 @@ class MarkMessagesReadView(APIView):
 				{'detail': f'Error marking messages as read: {str(e)}'},
 				status=status.HTTP_500_INTERNAL_SERVER_ERROR
 			)
+

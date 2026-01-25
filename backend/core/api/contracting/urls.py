@@ -22,6 +22,12 @@ from .offer_views import (
 	AnalysisDetailView
 )
 from .import_from_planning_view import ImportFromPlanningView
+from .contractor_matching_views import (
+	enrich_contractor,
+	generate_why_match,
+	generate_risk_flags,
+	generate_coverage_guidance
+)
 
 app_name = "contracting"
 
@@ -40,6 +46,12 @@ urlpatterns = [
 	
 	# Contractor endpoints
 	path('contractors/', ContractorListView.as_view(), name='contractor-list'),
+	
+	# Contractor Matching AI endpoints
+	path('enrich-contractor/', enrich_contractor, name='enrich-contractor'),
+	path('generate-why-match/', generate_why_match, name='generate-why-match'),
+	path('generate-risk-flags/', generate_risk_flags, name='generate-risk-flags'),
+	path('generate-coverage-guidance/', generate_coverage_guidance, name='generate-coverage-guidance'),
 	
 	# Conversation endpoints
 	path('planning/<int:project_id>/conversations/', ConversationListView.as_view(), name='conversation-list'),

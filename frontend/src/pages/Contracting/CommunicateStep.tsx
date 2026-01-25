@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Contractor } from "../../services/contractors";
 import { Project } from "../../services/projects";
 import { 
 	contractingPlanningApi, 
@@ -32,14 +31,12 @@ import { toast } from "sonner";
 
 interface CommunicateStepProps {
 	selectedProject: Project;
-	contractors: Contractor[];
 	selectedContractors: Set<number>;
 	onStepChange: (step: number) => void;
 }
 
 const CommunicateStep: React.FC<CommunicateStepProps> = ({
 	selectedProject,
-	contractors,
 	selectedContractors,
 	onStepChange,
 }) => {

@@ -61,3 +61,4 @@ def poll_contractor_emails():
             'error': str(e),
             'timestamp': timezone.now().isoformat()
         }
+
