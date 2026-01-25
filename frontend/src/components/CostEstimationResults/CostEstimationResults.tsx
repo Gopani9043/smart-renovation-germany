@@ -352,7 +352,7 @@ const CostEstimationResults: React.FC<CostEstimationResultsProps> = ({
               <div className="grid md:grid-cols-2 gap-2">
                 {costEstimate.executiveSummary.savingsTips.map((tip, idx) => (
                   <div key={idx} className="flex items-start gap-2 p-2 bg-white rounded border border-blue-100">
-                    <span className="text-blue-500 mt-0.5">💡</span>
+                    <span className="text-blue-500 mt-0.5 font-bold">*</span>
                     <span className="text-blue-800 text-sm">{tip}</span>
                   </div>
                 ))}
@@ -592,7 +592,9 @@ const CostEstimationResults: React.FC<CostEstimationResultsProps> = ({
               disabled={isLoadingFinancing}
               className="flex flex-col items-center p-6 border-2 border-emerald-600 rounded-xl hover:bg-emerald-50 transition disabled:opacity-50 disabled:cursor-not-allowed group"
             >
-              <div className="text-4xl mb-3 group-hover:scale-110 transition-transform">💰</div>
+              <div className="w-12 h-12 mb-3 group-hover:scale-110 transition-transform bg-emerald-100 rounded-full flex items-center justify-center">
+                <svg className="w-6 h-6 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+              </div>
               <h4 className="font-semibold text-emerald-800 mb-2">Get Financing Options</h4>
               <p className="text-sm text-gray-600 text-center">
                 {isLoadingFinancing ? 'Analyzing...' : 'Explore loans, grants & subsidies'}
@@ -607,7 +609,9 @@ const CostEstimationResults: React.FC<CostEstimationResultsProps> = ({
               disabled={isLoadingImage}
               className="flex flex-col items-center p-6 border-2 border-blue-600 rounded-xl hover:bg-blue-50 transition disabled:opacity-50 disabled:cursor-not-allowed group"
             >
-              <div className="text-4xl mb-3 group-hover:scale-110 transition-transform">🖼️</div>
+              <div className="w-12 h-12 mb-3 group-hover:scale-110 transition-transform bg-blue-100 rounded-full flex items-center justify-center">
+                <svg className="w-6 h-6 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
+              </div>
               <h4 className="font-semibold text-blue-800 mb-2">Generate Image</h4>
               <p className="text-sm text-gray-600 text-center">
                 {isLoadingImage ? 'Generating...' : 'Visualize your renovation'}

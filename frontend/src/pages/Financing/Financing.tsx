@@ -1084,7 +1084,7 @@ const Financing: React.FC = () => {
                             <div className="text-sm text-gray-600 mt-1">{opt.description}</div>
                           )}
                           {opt.qualityDescription && (
-                            <div className="text-sm text-blue-600 font-medium mt-1 italic">ℹ️ {opt.qualityDescription}</div>
+                            <div className="text-sm text-blue-600 font-medium mt-1 italic">{opt.qualityDescription}</div>
                           )}
                         </div>
                       </label>
@@ -1141,7 +1141,7 @@ const Financing: React.FC = () => {
                             <div className="text-sm text-gray-600 mt-1">{opt.description}</div>
                           )}
                           {opt.qualityDescription && (
-                            <div className="text-sm text-blue-600 font-medium mt-1 italic">ℹ️ {opt.qualityDescription}</div>
+                            <div className="text-sm text-blue-600 font-medium mt-1 italic">{opt.qualityDescription}</div>
                           )}
                         </div>
                       </label>
@@ -1291,7 +1291,7 @@ const Financing: React.FC = () => {
                     {analysisError.includes('rate limit') && (
                       <div className="mt-4 p-3 bg-yellow-50 border border-yellow-300 rounded">
                         <p className="text-sm text-yellow-800 font-medium">
-                          💡 Tip: Try again in a few minutes, or check your Google AI Studio quota at{' '}
+                          Tip: Try again in a few minutes, or check your Google AI Studio quota at{' '}
                           <a
                             href="https://aistudio.google.com/"
                             target="_blank"
@@ -1365,7 +1365,8 @@ const Financing: React.FC = () => {
           {financingOptions.financingSummary && (
             <div className="bg-gradient-to-r from-emerald-50 to-teal-50 rounded-lg shadow-md p-8 border border-emerald-200">
               <h2 className="text-2xl font-bold text-emerald-800 mb-4 flex items-center gap-2">
-                <span className="text-3xl">💰</span> Financing Summary
+                <svg className="w-8 h-8 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                Financing Summary
               </h2>
               <p className="text-gray-700 text-lg mb-4">{financingOptions.financingSummary.overview}</p>
 
@@ -1405,7 +1406,7 @@ const Financing: React.FC = () => {
 
               {financingOptions.financingSummary.urgentConsiderations && financingOptions.financingSummary.urgentConsiderations.length > 0 && (
                 <div className="mt-4 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-                  <h4 className="font-semibold text-amber-800 mb-2">⚠️ Important Considerations:</h4>
+                  <h4 className="font-semibold text-amber-800 mb-2">Important Considerations:</h4>
                   <ul className="list-disc list-inside text-sm text-amber-700">
                     {financingOptions.financingSummary.urgentConsiderations.map((item: string, i: number) => (
                       <li key={i}>{item}</li>
@@ -1420,7 +1421,8 @@ const Financing: React.FC = () => {
           {financingOptions.qualityTierFinancing && (
             <div className="bg-white rounded-lg shadow-md p-8">
               <h2 className="text-2xl font-bold text-gray-800 mb-6 flex items-center gap-2">
-                <span className="text-3xl">📊</span> Financing by Quality Level
+                <svg className="w-8 h-8 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" /></svg>
+                Financing by Quality Level
               </h2>
               <p className="text-gray-600 mb-6">Compare financing options across different quality tiers to find the best fit for your budget.</p>
 
@@ -1634,7 +1636,7 @@ const Financing: React.FC = () => {
           {financingOptions.qualityTierComparison && (
             <div className="bg-white rounded-lg shadow-md p-8">
               <h2 className="text-2xl font-bold text-gray-800 mb-6 flex items-center gap-2">
-                <span className="text-3xl">📋</span> Quality Tier Comparison Table
+                <svg className="w-8 h-8 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" /></svg> Quality Tier Comparison Table
               </h2>
 
               <div className="overflow-x-auto">
@@ -1829,7 +1831,7 @@ const Financing: React.FC = () => {
                           <h4 className="font-semibold text-gray-700 mb-3">Application Process</h4>
                           {rec.applicationProcess.criticalNote && (
                             <div className="mb-3 p-3 bg-red-50 border border-red-200 rounded text-sm text-red-700">
-                              <strong>⚠️ Critical:</strong> {rec.applicationProcess.criticalNote}
+                              <strong>Critical:</strong> {rec.applicationProcess.criticalNote}
                             </div>
                           )}
                           <div className="space-y-2">
@@ -1861,7 +1863,7 @@ const Financing: React.FC = () => {
                       {/* Cost Benefit */}
                       {rec.costBenefit && (
                         <div className="p-4 bg-gradient-to-r from-green-50 to-emerald-50 rounded-lg border border-green-200">
-                          <h4 className="font-semibold text-green-800 mb-2">💵 Cost-Benefit Analysis</h4>
+                          <h4 className="font-semibold text-green-800 mb-2">Cost-Benefit Analysis</h4>
                           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
                             <div>
                               <div className="text-gray-500">Total Benefit</div>
@@ -1893,7 +1895,7 @@ const Financing: React.FC = () => {
           {financingOptions.optimalStrategy && (
             <div className="bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg shadow-md p-8 border border-indigo-200">
               <h2 className="text-2xl font-bold text-indigo-800 mb-4 flex items-center gap-2">
-                <span className="text-3xl">🎯</span> Optimal Financing Strategy
+                <svg className="w-8 h-8 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg> Optimal Financing Strategy
               </h2>
               <p className="text-gray-700 mb-4">{financingOptions.optimalStrategy.strategyExplanation}</p>
 
@@ -1933,7 +1935,7 @@ const Financing: React.FC = () => {
           {financingOptions.taxBenefits && (
             <div className="bg-white rounded-lg shadow-md p-8">
               <h2 className="text-2xl font-bold text-purple-800 mb-4 flex items-center gap-2">
-                <span className="text-3xl">📋</span> Tax Benefits
+                <svg className="w-8 h-8 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" /></svg> Tax Benefits
               </h2>
 
               {financingOptions.taxBenefits.handwerkerleistungen && (
@@ -1996,7 +1998,7 @@ const Financing: React.FC = () => {
               onClick={handleFindContractor}
               className="px-8 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 text-white text-lg font-semibold rounded-lg shadow-lg hover:from-emerald-700 hover:to-teal-700 transition-all duration-200 flex items-center gap-3"
             >
-              <span className="text-2xl">🔨</span>
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
               Find the Best Contractor
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7l5 5m0 0l-5 5m5-5H6" />

@@ -106,6 +106,6 @@ if __name__ == "__main__":
     try:
         config = VertexAIConfig()
         config.print_config()
-        print("✅ Configuration is valid!")
+        print("[OK] Configuration is valid!")
     except ValueError as e:
         print(str(e))

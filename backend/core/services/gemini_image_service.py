@@ -359,11 +359,11 @@ def test_vertex_ai_service():
                 img_data = base64.b64decode(result['image_base64'])
                 with open('test_vertex_ai_output.png', 'wb') as f:
                     f.write(img_data)
-                print(f"\n✅ Image saved to: test_vertex_ai_output.png")
+                print(f"\n[OK] Image saved to: test_vertex_ai_output.png")
             except Exception as e:
-                print(f"\n⚠️  Warning: Could not save image: {e}")
+                print(f"\n[WARNING] Could not save image: {e}")
 
-            print("\n✅ Vertex AI integration is working correctly!")
+            print("\n[OK] Vertex AI integration is working correctly!")
         else:
             print("\n" + "="*80)
             print("TEST FAILED")

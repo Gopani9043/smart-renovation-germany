@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, ArrowLeft, ArrowRight, Loader2, CheckCircle, Sparkles, Camera, AlertTriangle, Eye, Zap } from 'lucide-react';
+import { X, ArrowLeft, ArrowRight, Loader2, CheckCircle, Sparkles, Camera, AlertTriangle, Eye, Zap, Cpu, HelpCircle, Calculator } from 'lucide-react';
 import ProgressSidebar from './ProgressSidebar';
 import QuestionCard from './QuestionCard';
 import {
@@ -166,37 +166,49 @@ const AssessmentWizard: React.FC<AssessmentWizardProps> = ({
   const isLastQuestion = currentQuestionIndex === dynamicQuestions.length - 1;
   const isFirstQuestion = currentQuestionIndex === 0;
 
+  // Helper function to render icons from string names
+  const getIconComponent = (iconName: string, className: string = "w-5 h-5") => {
+    const iconMap: { [key: string]: React.ReactNode } = {
+      'camera': <Camera className={className} />,
+      'cpu': <Cpu className={className} />,
+      'eye': <Eye className={className} />,
+      'help-circle': <HelpCircle className={className} />,
+      'calculator': <Calculator className={className} />,
+    };
+    return iconMap[iconName] || <HelpCircle className={className} />;
+  };
+
   // Generate progress items for smart flow
   const getSmartProgressItems = () => {
     const items = [
       {
         id: 'upload',
         title: 'Upload Photos',
-        icon: '📷',
+        icon: 'camera',
         status: phase === 'upload' ? 'current' : (uploadedFiles.length > 0 ? 'completed' : 'upcoming')
       },
       {
         id: 'analysis',
         title: 'AI Analysis',
-        icon: '🤖',
+        icon: 'cpu',
         status: phase === 'analyzing' ? 'current' : (photoAnalysis ? 'completed' : 'upcoming')
       },
       {
         id: 'review',
         title: 'Review Findings',
-        icon: '👁️',
+        icon: 'eye',
         status: phase === 'review' ? 'current' : (phase === 'questions' || phase === 'generating' || phase === 'complete' ? 'completed' : 'upcoming')
       },
       {
         id: 'questions',
         title: 'Smart Questions',
-        icon: '❓',
+        icon: 'help-circle',
         status: phase === 'questions' ? 'current' : (phase === 'generating' || phase === 'complete' ? 'completed' : 'upcoming')
       },
       {
         id: 'estimate',
         title: 'Cost Estimate',
-        icon: '💰',
+        icon: 'calculator',
         status: phase === 'generating' || phase === 'complete' ? 'current' : 'upcoming'
       }
     ];
@@ -524,7 +536,10 @@ const AssessmentWizard: React.FC<AssessmentWizardProps> = ({
             id="photo-upload"
           />
           <label htmlFor="photo-upload" className="cursor-pointer block text-center">
-            <div className="text-4xl mb-4">📷 🎥</div>
+            <div className="flex gap-4 mb-4">
+              <svg className="w-10 h-10 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+              <svg className="w-10 h-10 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+            </div>
             <p className="text-blue-700 font-semibold mb-2">
               Click to upload photos or videos
             </p>
@@ -724,7 +739,7 @@ const AssessmentWizard: React.FC<AssessmentWizardProps> = ({
           {detectedFeatures.length > 0 && (
             <div className="bg-white rounded-2xl p-6 mb-6 border border-gray-200">
               <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
-                <span>✅</span> Detected Features ({detectedFeatures.length})
+                Detected Features ({detectedFeatures.length})
               </h3>
               <div className="grid md:grid-cols-2 gap-3">
                 {detectedFeatures.map((feature, idx) => (
@@ -748,7 +763,7 @@ const AssessmentWizard: React.FC<AssessmentWizardProps> = ({
                     </div>
                     {feature.replacementNeeded && (
                       <div className="mt-2 text-sm text-amber-700 font-medium">
-                        ⚠️ Replacement recommended
+                        Replacement recommended
                       </div>
                     )}
                   </div>
@@ -989,31 +1004,69 @@ const AssessmentWizard: React.FC<AssessmentWizardProps> = ({
       }`}>
         {/* Left Sidebar - Smart Progress */}
         <div className="hidden lg:block w-72 flex-shrink-0">
-          <div className="bg-white rounded-xl shadow-lg p-4 sticky top-24">
-            <h3 className="font-bold text-gray-800 mb-4">Smart Analysis Flow</h3>
-            <div className="space-y-4">
+          <div className="bg-white rounded-xl shadow-lg p-5 sticky top-24 border border-gray-100">
+            <h3 className="font-bold text-gray-800 mb-5 flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-blue-500" />
+              Smart Analysis Flow
+            </h3>
+            <div className="space-y-3">
               {getSmartProgressItems().map((item, idx) => (
-                <div key={item.id} className="flex items-center gap-3">
-                  <div className={`w-8 h-8 rounded-full flex items-center justify-center text-lg ${
-                    item.status === 'completed' ? 'bg-green-100' :
-                    item.status === 'current' ? 'bg-blue-100 ring-2 ring-blue-400' :
-                    'bg-gray-100'
+                <div
+                  key={item.id}
+                  className={`flex items-center gap-3 p-3 rounded-lg transition-all ${
+                    item.status === 'current'
+                      ? 'bg-blue-50 border border-blue-200'
+                      : item.status === 'completed'
+                      ? 'bg-green-50 border border-green-100'
+                      : 'bg-gray-50 border border-transparent'
+                  }`}
+                >
+                  {/* Step Number & Icon */}
+                  <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${
+                    item.status === 'completed'
+                      ? 'bg-green-500 text-white'
+                      : item.status === 'current'
+                      ? 'bg-blue-500 text-white ring-4 ring-blue-200'
+                      : 'bg-gray-200 text-gray-400'
                   }`}>
                     {item.status === 'completed' ? (
-                      <CheckCircle className="w-5 h-5 text-green-600" />
+                      <CheckCircle className="w-5 h-5" />
                     ) : (
-                      item.icon
+                      getIconComponent(item.icon, `w-5 h-5 ${
+                        item.status === 'current' ? 'text-white' : 'text-gray-400'
+                      }`)
                     )}
                   </div>
-                  <span className={`font-medium ${
-                    item.status === 'current' ? 'text-blue-600' :
-                    item.status === 'completed' ? 'text-green-600' :
-                    'text-gray-400'
-                  }`}>
-                    {item.title}
-                  </span>
+
+                  {/* Step Title */}
+                  <div className="flex-1">
+                    <span className={`font-medium text-sm ${
+                      item.status === 'current'
+                        ? 'text-blue-700'
+                        : item.status === 'completed'
+                        ? 'text-green-700'
+                        : 'text-gray-400'
+                    }`}>
+                      {item.title}
+                    </span>
+                    {item.status === 'current' && (
+                      <span className="block text-xs text-blue-500 mt-0.5">In progress...</span>
+                    )}
+                  </div>
+
+                  {/* Status Indicator */}
+                  {item.status === 'current' && (
+                    <div className="w-2 h-2 rounded-full bg-blue-500 animate-pulse" />
+                  )}
                 </div>
               ))}
+            </div>
+
+            {/* Help Text */}
+            <div className="mt-5 pt-4 border-t border-gray-200">
+              <p className="text-xs text-gray-500 text-center">
+                AI-powered analysis for accurate estimates
+              </p>
             </div>
           </div>
         </div>

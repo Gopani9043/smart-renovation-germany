@@ -102,7 +102,7 @@ const QuestionCard: React.FC<QuestionCardProps> = ({
                       >
                         {option.costImpact === 'high' ? '$$$ Higher' :
                          option.costImpact === 'medium' ? '$$ Moderate' :
-                         option.costImpact === 'savings' ? '💰 Savings' :
+                         option.costImpact === 'savings' ? 'Savings' :
                          option.costImpact === 'low' ? '$ Lower' : ''}
                       </span>
                     )}
@@ -167,7 +167,7 @@ const QuestionCard: React.FC<QuestionCardProps> = ({
                       >
                         {option.costImpact === 'high' ? '$$$ Higher' :
                          option.costImpact === 'medium' ? '$$ Moderate' :
-                         option.costImpact === 'savings' ? '💰 Savings' :
+                         option.costImpact === 'savings' ? 'Savings' :
                          option.costImpact === 'low' ? '$ Lower' : ''}
                       </span>
                     )}
@@ -210,9 +210,9 @@ const QuestionCard: React.FC<QuestionCardProps> = ({
 
       case 'confidence':
         const confidenceOptions: { value: AnswerConfidence; label: string; icon: string }[] = [
-          { value: 'confident', label: 'Confident', icon: '💪' },
-          { value: 'approximate', label: 'Approximate', icon: '🤏' },
-          { value: 'not_sure', label: 'Not sure', icon: '🤔' }
+          { value: 'confident', label: 'Confident', icon: 'check-circle' },
+          { value: 'approximate', label: 'Approximate', icon: 'target' },
+          { value: 'not_sure', label: 'Not sure', icon: 'help-circle' }
         ];
         return (
           <div className="flex gap-4 justify-center">
@@ -280,7 +280,7 @@ const QuestionCard: React.FC<QuestionCardProps> = ({
                       <X className="w-4 h-4" />
                     </button>
                     <div className="absolute bottom-2 left-2 bg-black bg-opacity-70 text-white text-xs px-2 py-1 rounded">
-                      {preview.type === 'image' ? '📷' : '🎥'}
+                      {preview.type === 'image' ? 'IMG' : 'VID'}
                     </div>
                   </div>
                 ))}

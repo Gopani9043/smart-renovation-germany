@@ -1,3 +1,16 @@
+"""
+Financing API Views
+REST endpoints for cost estimation, financing options, and image generation
+"""
+
+import os
+import io
+import json
+import base64
+import logging
+import tempfile
+from decimal import Decimal
+
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -5,349 +18,362 @@ from rest_framework.permissions import AllowAny
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
-from django.conf import settings
-import os
-import base64
-import json
+
 from core.services.gemini_service import GeminiService
 from core.services.prompt_builder import PromptBuilder
 from core.services.gemini_image_service import GeminiImageService
 from core.services.financing_rag_service import get_financing_rag_service
 
+logger = logging.getLogger(__name__)
+
+
+def extract_planning_context(planning_data):
+    """
+    Extract planning context from planning module data.
+    Returns a dict with relevant planning information.
+    """
+    if not planning_data:
+        return None
+
+    project_plan = planning_data.get('projectPlan', {})
+    api_plan = planning_data.get('apiPlanData', {})
+
+    return {
+        'building_type': project_plan.get('buildingType'),
+        'budget': project_plan.get('budget'),
+        'bundesland': project_plan.get('bundesland'),
+        'goals': project_plan.get('goals', []),
+        'financing_preference': project_plan.get('financingPreference'),
+        'has_generated_plan': bool(api_plan.get('plan')),
+        'project_plan': project_plan,
+        'api_plan': api_plan
+    }
+
+
+def merge_planning_into_form_data(form_data, planning_data):
+    """
+    Merge relevant planning data into form_data for processing.
+    """
+    if not planning_data:
+        return form_data
+
+    project_plan = planning_data.get('projectPlan', {})
+
+    form_data['_planningData'] = planning_data
+    form_data['_fromPlanningModule'] = True
+
+    if project_plan.get('budget') and not form_data.get('budget'):
+        form_data['budget'] = project_plan.get('budget')
+
+    if project_plan.get('bundesland') and not form_data.get('propertyLocation'):
+        form_data['propertyLocation'] = project_plan.get('bundesland')
+
+    return form_data
+
+
+def parse_json_response(response_text):
+    """
+    Parse JSON from AI response, handling markdown code blocks.
+    """
+    text = response_text.strip()
+
+    if text.startswith('```json'):
+        text = text.replace('```json', '').replace('```', '').strip()
+    elif text.startswith('```'):
+        text = text.replace('```', '').strip()
+
+    return json.loads(text)
+
 
 @method_decorator(csrf_exempt, name='dispatch')
 class CostEstimationView(APIView):
-	"""
-	API endpoint for generating cost estimation using Gemini AI
-	Receives user's financing form data and returns cost estimate
-	"""
-	authentication_classes = []
-	permission_classes = [AllowAny]
+    """
+    API endpoint for generating cost estimation using Gemini AI.
+    Receives user's financing form data and returns cost estimate.
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
 
-	def post(self, request):
-		"""
-		Generate cost estimation based on user's Q&A responses
+    def post(self, request):
+        try:
+            form_data = dict(request.data)
 
-		Request body should contain:
-		- renovationType: string
-		- bathroomSize: string (optional, if bathroom renovation)
-		- bathroomElements: list (optional, if bathroom renovation)
-		- bathroomAccessibility: string (optional, if bathroom renovation)
-		- bathroomPlumbing: string (optional, if bathroom renovation)
-		- bathroomCondition: string (optional, if bathroom renovation)
-		"""
-		try:
-			import sys
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("STEP 1: RECEIVE FORM DATA FROM FRONTEND", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
+            planning_data = form_data.pop('planning_data', None)
+            if planning_data:
+                planning_ctx = extract_planning_context(planning_data)
+                logger.info(
+                    "Planning data received: budget=%s, location=%s",
+                    planning_ctx.get('budget'),
+                    planning_ctx.get('bundesland')
+                )
+                form_data = merge_planning_into_form_data(form_data, planning_data)
 
-			# Get form data from request
-			form_data = dict(request.data)  # Convert to mutable dict
-			print(f"Received form data: {form_data}", flush=True)
-			sys.stdout.flush()
+            if not form_data.get('renovationType'):
+                return Response(
+                    {'error': 'renovationType is required'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-			# INTEGRATION: Extract planning data if available
-			planning_data = form_data.pop('planning_data', None)
-			if planning_data:
-				print("="*80, flush=True)
-				sys.stdout.flush()
-				print("INTEGRATION: Planning data received for Cost Estimation!", flush=True)
-				sys.stdout.flush()
-				project_plan = planning_data.get('projectPlan', {})
-				api_plan = planning_data.get('apiPlanData', {})
-				print(f"  Building Type: {project_plan.get('buildingType', 'N/A')}", flush=True)
-				sys.stdout.flush()
-				print(f"  Budget: €{project_plan.get('budget', 'N/A'):,}" if project_plan.get('budget') else "  Budget: N/A", flush=True)
-				sys.stdout.flush()
-				print(f"  Location: {project_plan.get('bundesland', 'N/A')}", flush=True)
-				sys.stdout.flush()
-				print(f"  Goals: {', '.join(project_plan.get('goals', []))}", flush=True)
-				sys.stdout.flush()
-				print(f"  Has Generated Plan: {'Yes' if api_plan.get('plan') else 'No'}", flush=True)
-				sys.stdout.flush()
-				print("="*80, flush=True)
-				sys.stdout.flush()
+            prompt_builder = PromptBuilder()
+            prompt = prompt_builder.build_cost_estimation_prompt(form_data)
 
-				# Merge relevant planning data into form_data
-				form_data['_planningData'] = planning_data
-				form_data['_fromPlanningModule'] = True
-				# Use budget from planning if not specified
-				if project_plan.get('budget') and not form_data.get('budget'):
-					form_data['budget'] = project_plan.get('budget')
-				# Use location from planning if not specified
-				if project_plan.get('bundesland') and not form_data.get('propertyLocation'):
-					form_data['propertyLocation'] = project_plan.get('bundesland')
+            api_key = os.environ.get('GEMINI_API_KEY')
+            if not api_key:
+                return Response(
+                    {'error': 'Gemini API key not configured on server'},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
 
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
+            try:
+                rag_service = get_financing_rag_service(api_key=api_key)
+                rag_result = rag_service.analyze_financing(
+                    form_data=form_data,
+                    use_cache=True,
+                    debug_mode=False,
+                    planning_data=planning_data
+                )
 
-			# Validate required fields
-			if not form_data.get('renovationType'):
-				return Response(
-					{'error': 'renovationType is required'},
-					status=status.HTTP_400_BAD_REQUEST
-				)
+                cost_estimate = rag_result.get('costEstimate', {})
+                rag_metadata = rag_result.get('metadata', {})
 
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("STEP 2: CONSTRUCT PROMPT FOR GEMINI", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
+                logger.info(
+                    "RAG analysis complete: %d documents retrieved",
+                    rag_metadata.get('documents_retrieved', 0)
+                )
 
-			# Build the prompt from form data
-			prompt_builder = PromptBuilder()
-			prompt = prompt_builder.build_cost_estimation_prompt(form_data)
+            except Exception as rag_error:
+                logger.warning("RAG service failed, using direct Gemini: %s", str(rag_error))
 
-			print("\n>>> FULL PROMPT BEING SENT TO GEMINI API <<<", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-			print(prompt, flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
+                gemini_service = GeminiService(api_key)
+                cost_estimate = gemini_service.generate_cost_estimate(prompt)
+                rag_metadata = {'rag_enabled': False, 'fallback': True, 'error': str(rag_error)}
+                rag_result = None
 
-			# Get Gemini API key from environment
-			api_key = os.environ.get('GEMINI_API_KEY')
-			if not api_key:
-				return Response(
-					{'error': 'Gemini API key not configured on server'},
-					status=status.HTTP_500_INTERNAL_SERVER_ERROR
-				)
+            response_data = {
+                **cost_estimate,
+                '_originalPrompt': prompt,
+                '_formData': form_data,
+                '_ragEnabled': rag_metadata.get('rag_enabled', True),
+                '_ragMetadata': rag_metadata,
+                '_fullRagResult': rag_result
+            }
 
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("STEP 3: CALL RAG SERVICE (ENABLED)", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-			print("Using RAG (ChromaDB + Gemini Embeddings) for cost estimation...", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
+            return Response(response_data, status=status.HTTP_200_OK)
 
-			try:
-				# Get RAG service
-				rag_service = get_financing_rag_service(api_key=api_key)
+        except Exception as e:
+            error_message = str(e)
+            logger.error("Cost estimation failed: %s", error_message)
 
-				# INTEGRATION: Analyze with RAG including planning data for more accurate estimates
-				rag_result = rag_service.analyze_financing(
-					form_data=form_data,
-					use_cache=True,
-					debug_mode=True,
-					planning_data=planning_data  # Pass planning data to RAG service
-				)
+            if "RATE_LIMIT_ERROR" in error_message:
+                return Response(
+                    {
+                        'error': 'API Rate Limit Exceeded',
+                        'message': 'Your Gemini API key has exceeded its quota limit.',
+                        'details': error_message.replace("RATE_LIMIT_ERROR: ", ""),
+                        'suggestions': [
+                            'Wait a few minutes before trying again',
+                            'Check your Google AI Studio quota at https://aistudio.google.com/',
+                            'Consider upgrading to a paid plan for higher quotas',
+                            'Verify your API key is correctly configured'
+                        ]
+                    },
+                    status=status.HTTP_429_TOO_MANY_REQUESTS
+                )
 
-				# Extract cost estimate
-				cost_estimate = rag_result.get('costEstimate', {})
-				rag_metadata = rag_result.get('metadata', {})
-
-				print(f"[RAG] Documents Retrieved: {rag_metadata.get('documents_retrieved', 0)}", flush=True)
-				print(f"[RAG] Sources: {rag_metadata.get('sources_used', [])}", flush=True)
-				print(f"[RAG] Planning Data Integrated: {rag_metadata.get('planning_data_integrated', False)}", flush=True)
-
-			except Exception as rag_error:
-				# Fallback to direct Gemini if RAG fails
-				print(f"\n[WARNING] RAG failed: {rag_error}", flush=True)
-				print("Falling back to direct Gemini API...", flush=True)
-				sys.stdout.flush()
-
-				gemini_service = GeminiService(api_key)
-				cost_estimate = gemini_service.generate_cost_estimate(prompt)
-				rag_metadata = {'rag_enabled': False, 'fallback': True, 'error': str(rag_error)}
-
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("STEP 4: RECEIVE AI OUTPUT FROM GEMINI", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-			print(">>> COST ESTIMATE RESPONSE FROM GEMINI <<<", flush=True)
-			sys.stdout.flush()
-			print(cost_estimate, flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
-
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("STEP 5: RETURN RESULT TO FRONTEND", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-			print("Sending cost estimate back to frontend...", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
-
-			# Return cost estimate with RAG metadata
-			response_data = {
-				**cost_estimate,
-				'_originalPrompt': prompt,
-				'_formData': form_data,
-				'_ragEnabled': rag_metadata.get('rag_enabled', True),
-				'_ragMetadata': rag_metadata,
-				'_fullRagResult': rag_result if 'rag_result' in locals() else None
-			}
-
-			return Response(response_data, status=status.HTTP_200_OK)
-
-		except Exception as e:
-			error_message = str(e)
-			print(f"\n[ERROR] Cost estimation failed: {error_message}\n")
-
-			# Check if it's a rate limit error
-			if "RATE_LIMIT_ERROR" in error_message:
-				return Response(
-					{
-						'error': 'API Rate Limit Exceeded',
-						'message': 'Your Gemini API key has exceeded its quota limit.',
-						'details': error_message.replace("RATE_LIMIT_ERROR: ", ""),
-						'suggestions': [
-							'Wait a few minutes before trying again',
-							'Check your Google AI Studio quota at https://aistudio.google.com/',
-							'Consider upgrading to a paid plan for higher quotas',
-							'Verify your API key is correctly configured'
-						]
-					},
-					status=status.HTTP_429_TOO_MANY_REQUESTS
-				)
-
-			# Generic error
-			return Response(
-				{
-					'error': 'Failed to generate cost estimation',
-					'message': 'An error occurred while processing your request',
-					'details': error_message
-				},
-				status=status.HTTP_500_INTERNAL_SERVER_ERROR
-			)
+            return Response(
+                {
+                    'error': 'Failed to generate cost estimation',
+                    'message': 'An error occurred while processing your request',
+                    'details': error_message
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 @method_decorator(csrf_exempt, name='dispatch')
 class MultimodalCostEstimationView(APIView):
-	"""
-	API endpoint for multimodal cost estimation using Gemini 2.0 Flash
-	Accepts text form data + images/videos for more accurate analysis
-	"""
-	authentication_classes = []
-	permission_classes = [AllowAny]
-	parser_classes = [MultiPartParser, FormParser, JSONParser]
+    """
+    API endpoint for multimodal cost estimation using Gemini 2.0 Flash.
+    Accepts text form data + images/videos for more accurate analysis.
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
-	def post(self, request):
-		"""
-		Generate cost estimation with multimodal input (text + images + videos)
+    def post(self, request):
+        try:
+            import google.generativeai as genai
+            from PIL import Image
 
-		Request should contain:
-		- form_data: JSON string with renovation details
-		- files: Multiple uploaded files (images/videos)
-		"""
-		try:
-			import sys
-			import google.generativeai as genai
-			from PIL import Image
-			import io
+            form_data_raw = request.data.get('form_data', '{}')
+            if isinstance(form_data_raw, str):
+                form_data = json.loads(form_data_raw)
+            else:
+                form_data = form_data_raw
 
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("MULTIMODAL COST ESTIMATION - STEP 1: RECEIVE DATA", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
+            uploaded_files = request.FILES.getlist('files')
 
-			# Get form data (could be JSON string or dict)
-			form_data_raw = request.data.get('form_data', '{}')
-			if isinstance(form_data_raw, str):
-				form_data = json.loads(form_data_raw)
-			else:
-				form_data = form_data_raw
+            planning_data = None
+            planning_data_str = request.data.get('planning_data', None)
+            if planning_data_str:
+                try:
+                    planning_data = json.loads(planning_data_str)
+                    form_data = merge_planning_into_form_data(form_data, planning_data)
 
-			# Get uploaded files
-			uploaded_files = request.FILES.getlist('files')
+                    project_plan = planning_data.get('projectPlan', {})
+                    if project_plan.get('buildingSize') and not form_data.get('bathroomSize'):
+                        form_data['bathroomSize'] = project_plan.get('buildingSize')
 
-			# INTEGRATION: Get planning data from Planning module if available
-			planning_data = None
-			planning_data_str = request.data.get('planning_data', None)
-			if planning_data_str:
-				try:
-					planning_data = json.loads(planning_data_str)
-					print("="*80, flush=True)
-					sys.stdout.flush()
-					print("INTEGRATION: Planning data received for Cost Estimation!", flush=True)
-					sys.stdout.flush()
-					project_plan = planning_data.get('projectPlan', {})
-					api_plan = planning_data.get('apiPlanData', {})
-					print(f"  Building Type: {project_plan.get('buildingType', 'N/A')}", flush=True)
-					sys.stdout.flush()
-					print(f"  Budget: €{project_plan.get('budget', 'N/A'):,}" if project_plan.get('budget') else "  Budget: N/A", flush=True)
-					sys.stdout.flush()
-					print(f"  Location: {project_plan.get('bundesland', 'N/A')}", flush=True)
-					sys.stdout.flush()
-					print(f"  Goals: {', '.join(project_plan.get('goals', []))}", flush=True)
-					sys.stdout.flush()
-					print(f"  Has Generated Plan: {'Yes' if api_plan.get('plan') else 'No'}", flush=True)
-					sys.stdout.flush()
-					print("="*80, flush=True)
-					sys.stdout.flush()
+                except json.JSONDecodeError as e:
+                    logger.warning("Failed to parse planning data: %s", e)
 
-					# Merge planning data into form_data for the cost estimation
-					form_data['_planningData'] = planning_data
-					form_data['_fromPlanningModule'] = True
-					# Use budget from planning if not specified in form
-					if project_plan.get('budget') and not form_data.get('budget'):
-						form_data['budget'] = project_plan.get('budget')
-					# Use location from planning if not specified
-					if project_plan.get('bundesland') and not form_data.get('propertyLocation'):
-						form_data['propertyLocation'] = project_plan.get('bundesland')
-					# Use building size from planning
-					if project_plan.get('buildingSize') and not form_data.get('bathroomSize'):
-						form_data['bathroomSize'] = project_plan.get('buildingSize')
-				except json.JSONDecodeError as e:
-					print(f"Warning: Failed to parse planning data: {e}", flush=True)
-					sys.stdout.flush()
+            logger.info(
+                "Multimodal request: type=%s, files=%d",
+                form_data.get('renovationType', 'N/A'),
+                len(uploaded_files)
+            )
 
-			print(f"Received form data: {form_data.get('renovationType', 'N/A')}", flush=True)
-			sys.stdout.flush()
-			print(f"Uploaded files: {len(uploaded_files)} files", flush=True)
-			sys.stdout.flush()
-			for f in uploaded_files:
-				print(f"  - {f.name} ({f.content_type}, {f.size} bytes)", flush=True)
-				sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
+            if not form_data.get('renovationType'):
+                return Response(
+                    {'error': 'renovationType is required'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-			# Validate
-			if not form_data.get('renovationType'):
-				return Response(
-					{'error': 'renovationType is required'},
-					status=status.HTTP_400_BAD_REQUEST
-				)
+            prompt_builder = PromptBuilder()
+            text_prompt = prompt_builder.build_cost_estimation_prompt(form_data)
 
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("STEP 2: BUILD MULTIMODAL PROMPT", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
+            if uploaded_files:
+                text_prompt += f"""
 
-			# Build text prompt
-			prompt_builder = PromptBuilder()
-			text_prompt = prompt_builder.build_cost_estimation_prompt(form_data)
+ADDITIONAL VISUAL CONTEXT:
+The user has uploaded {len(uploaded_files)} image(s)/video(s) of the space to be renovated. Please analyze these visuals carefully to:
+1. Assess current condition and quality
+2. Identify specific challenges or complexities
+3. Estimate space dimensions more accurately
+4. Adjust cost estimates based on actual condition
+5. Note any visible issues that may affect costs
 
-			# Add multimodal context if files are uploaded
-			if uploaded_files:
-				text_prompt += f"\n\nADDITIONAL VISUAL CONTEXT:\nThe user has uploaded {len(uploaded_files)} image(s)/video(s) of the space to be renovated. Please analyze these visuals carefully to:\n1. Assess current condition and quality\n2. Identify specific challenges or complexities\n3. Estimate space dimensions more accurately\n4. Adjust cost estimates based on actual condition\n5. Note any visible issues that may affect costs\n\nProvide more precise cost estimates based on this visual evidence."
+Provide more precise cost estimates based on this visual evidence."""
 
-			# INTEGRATION: Add planning data context if available
-			if planning_data:
-				project_plan = planning_data.get('projectPlan', {})
-				api_plan = planning_data.get('apiPlanData', {})
-				planning_context = f"""
+            if planning_data:
+                text_prompt += self._build_planning_context_prompt(planning_data)
+
+            api_key = os.environ.get('GEMINI_API_KEY')
+            if not api_key:
+                return Response(
+                    {'error': 'Gemini API key not configured'},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+
+            genai.configure(api_key=api_key)
+            model = genai.GenerativeModel('gemini-2.5-flash')
+
+            content_parts = [text_prompt]
+            uploaded_images_base64 = []
+
+            for uploaded_file in uploaded_files:
+                file_content = uploaded_file.read()
+                file_type = uploaded_file.content_type
+
+                if file_type.startswith('image/'):
+                    image = Image.open(io.BytesIO(file_content))
+                    content_parts.append(image)
+
+                    uploaded_images_base64.append({
+                        'name': uploaded_file.name,
+                        'type': file_type,
+                        'base64': base64.b64encode(file_content).decode('utf-8')
+                    })
+
+                elif file_type.startswith('video/'):
+                    import time
+                    with tempfile.NamedTemporaryFile(
+                        delete=False,
+                        suffix=os.path.splitext(uploaded_file.name)[1]
+                    ) as tmp:
+                        tmp.write(file_content)
+                        tmp_path = tmp.name
+
+                    try:
+                        video_file = genai.upload_file(tmp_path)
+
+                        while video_file.state.name == "PROCESSING":
+                            time.sleep(2)
+                            video_file = genai.get_file(video_file.name)
+
+                        if video_file.state.name != "FAILED":
+                            content_parts.append(video_file)
+                    finally:
+                        os.unlink(tmp_path)
+
+            try:
+                rag_service = get_financing_rag_service(api_key=api_key)
+                query = f"{form_data.get('renovationType', '')} renovation cost estimation German market 2026"
+                relevant_docs = rag_service.retrieve_relevant_docs(query=query, k=4)
+
+                if relevant_docs:
+                    rag_context = "\n\n=== KNOWLEDGE BASE CONTEXT ===\n"
+                    for i, doc in enumerate(relevant_docs, 1):
+                        rag_context += f"\n[Source {i}]: {doc.page_content[:300]}...\n"
+                    content_parts[0] = content_parts[0] + rag_context
+
+                response = model.generate_content(content_parts)
+                cost_estimate = parse_json_response(response.text)
+
+                response_data = {
+                    **cost_estimate,
+                    '_originalPrompt': text_prompt,
+                    '_formData': form_data,
+                    '_multimodal': True,
+                    '_filesAnalyzed': len(uploaded_files),
+                    '_uploadedImages': uploaded_images_base64,
+                    '_ragEnabled': True,
+                    '_ragMetadata': {
+                        'rag_enabled': True,
+                        'backend': 'Gemini 2.0 Multimodal + RAG',
+                        'documents_retrieved': len(relevant_docs) if relevant_docs else 0
+                    },
+                }
+
+            except Exception as rag_error:
+                logger.warning("RAG enhancement failed: %s", str(rag_error))
+
+                response = model.generate_content(content_parts)
+                cost_estimate = parse_json_response(response.text)
+
+                response_data = {
+                    **cost_estimate,
+                    '_originalPrompt': text_prompt,
+                    '_formData': form_data,
+                    '_multimodal': True,
+                    '_filesAnalyzed': len(uploaded_files),
+                    '_uploadedImages': uploaded_images_base64,
+                    '_ragEnabled': False,
+                    '_ragMetadata': {
+                        'rag_enabled': False,
+                        'backend': 'Gemini 2.0 Multimodal Only',
+                        'error': str(rag_error)
+                    },
+                }
+
+            return Response(response_data, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            logger.error("Multimodal cost estimation failed: %s", str(e))
+            return Response(
+                {
+                    'error': 'Failed to generate multimodal cost estimation',
+                    'message': str(e)
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    def _build_planning_context_prompt(self, planning_data):
+        """Build planning context section for the prompt."""
+        project_plan = planning_data.get('projectPlan', {})
+        api_plan = planning_data.get('apiPlanData', {})
+
+        context = f"""
 
 ================================================================================
 IMPORTANT: PLANNING MODULE DATA AVAILABLE - USE FOR ACCURATE COST ESTIMATION
@@ -357,9 +383,9 @@ cost estimates aligned with their stated budget and project scope.
 
 PROJECT DETAILS FROM PLANNING PHASE:
 - Building Type: {project_plan.get('buildingType', 'Not specified')}
-- Total Budget: €{project_plan.get('budget', 0):,}
+- Total Budget: EUR {project_plan.get('budget', 0):,}
 - Location: {project_plan.get('bundesland', 'Not specified')}, Germany
-- Building Size: {project_plan.get('buildingSize', 'Not specified')} m²
+- Building Size: {project_plan.get('buildingSize', 'Not specified')} m2
 - Renovation Goals: {', '.join(project_plan.get('goals', ['Not specified']))}
 - Target Start Date: {project_plan.get('startDate', 'Not specified')}
 - Financing Preference: {project_plan.get('financingPreference', 'Not specified')}
@@ -367,792 +393,316 @@ PROJECT DETAILS FROM PLANNING PHASE:
 - Heritage Protection: {project_plan.get('heritageProtection', 'Not specified')}
 - Energy Certificate: {project_plan.get('energyCertificateRating', 'Not specified')}
 """
-				# Add generated plan phases if available
-				if api_plan.get('plan', {}).get('phases'):
-					phases = api_plan['plan']['phases']
-					planning_context += f"""
-GENERATED RENOVATION PLAN ({len(phases)} Phases):
-"""
-					total_min = 0
-					total_max = 0
-					for i, phase in enumerate(phases[:5], 1):
-						phase_title = phase.get('phase_title', f'Phase {i}')
-						cost_range = phase.get('cost_range', {})
-						cost_min = cost_range.get('min', 0)
-						cost_max = cost_range.get('max', 0)
-						total_min += cost_min
-						total_max += cost_max
-						planning_context += f"  {i}. {phase_title}: €{cost_min:,}-€{cost_max:,}\n"
-					if len(phases) > 5:
-						planning_context += f"  ... and {len(phases) - 5} more phases\n"
-					planning_context += f"\nPlanned Total Cost Range: €{total_min:,} - €{total_max:,}\n"
 
-				planning_context += """
+        if api_plan.get('plan', {}).get('phases'):
+            phases = api_plan['plan']['phases']
+            context += f"\nGENERATED RENOVATION PLAN ({len(phases)} Phases):\n"
+
+            total_min = 0
+            total_max = 0
+            for i, phase in enumerate(phases[:5], 1):
+                phase_title = phase.get('phase_title', f'Phase {i}')
+                cost_range = phase.get('cost_range', {})
+                cost_min = cost_range.get('min', 0)
+                cost_max = cost_range.get('max', 0)
+                total_min += cost_min
+                total_max += cost_max
+                context += f"  {i}. {phase_title}: EUR {cost_min:,}-EUR {cost_max:,}\n"
+
+            if len(phases) > 5:
+                context += f"  ... and {len(phases) - 5} more phases\n"
+            context += f"\nPlanned Total Cost Range: EUR {total_min:,} - EUR {total_max:,}\n"
+
+        context += """
 ================================================================================
 INSTRUCTIONS FOR INTEGRATION:
-1. Align cost estimates with the stated budget (€{budget:,})
+1. Align cost estimates with the stated budget (EUR {budget:,})
 2. Ensure costs are realistic for the specified location ({location})
 3. Consider the renovation goals when prioritizing cost categories
 4. Account for known issues in the cost breakdown
 5. Include financing recommendations relevant to their stated preference
 ================================================================================
 """.format(
-					budget=project_plan.get('budget', 0),
-					location=project_plan.get('bundesland', 'Germany')
-				)
-				text_prompt += planning_context
-				print(f"Planning context added to prompt ({len(planning_context)} chars)", flush=True)
-				sys.stdout.flush()
+            budget=project_plan.get('budget', 0),
+            location=project_plan.get('bundesland', 'Germany')
+        )
 
-			print(f"Text prompt length: {len(text_prompt)} characters", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
-
-			# Get Gemini API key
-			api_key = os.environ.get('GEMINI_API_KEY')
-			if not api_key:
-				return Response(
-					{'error': 'Gemini API key not configured'},
-					status=status.HTTP_500_INTERNAL_SERVER_ERROR
-				)
-
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("STEP 3: PREPARE MULTIMODAL CONTENT FOR GEMINI 2.0", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-
-			# Configure Gemini
-			genai.configure(api_key=api_key)
-			# Use gemini-2.5-flash (multimodal support with available quota)
-			model = genai.GenerativeModel('gemini-2.5-flash')
-
-			# Prepare content parts
-			content_parts = [text_prompt]
-
-			# Store uploaded images as base64 for later use in image generation
-			uploaded_images_base64 = []
-
-			# Process uploaded files
-			for uploaded_file in uploaded_files:
-				file_content = uploaded_file.read()
-				file_type = uploaded_file.content_type
-
-				print(f"Processing {uploaded_file.name}...", flush=True)
-				sys.stdout.flush()
-
-				if file_type.startswith('image/'):
-					# Process image
-					image = Image.open(io.BytesIO(file_content))
-					content_parts.append(image)
-					print(f"  Added image: {image.size}", flush=True)
-					sys.stdout.flush()
-
-					# Store as base64 for later use
-					uploaded_images_base64.append({
-						'name': uploaded_file.name,
-						'type': file_type,
-						'base64': base64.b64encode(file_content).decode('utf-8')
-					})
-
-				elif file_type.startswith('video/'):
-					# Upload video to Gemini File API
-					print(f"  Uploading video to Gemini File API...", flush=True)
-					sys.stdout.flush()
-
-					# Save temporarily
-					import tempfile
-					with tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(uploaded_file.name)[1]) as tmp:
-						tmp.write(file_content)
-						tmp_path = tmp.name
-
-					try:
-						video_file = genai.upload_file(tmp_path)
-						print(f"  Uploaded video: {video_file.uri}", flush=True)
-						sys.stdout.flush()
-
-						# Wait for processing
-						import time
-						while video_file.state.name == "PROCESSING":
-							print("  Waiting for video processing...", flush=True)
-							sys.stdout.flush()
-							time.sleep(2)
-							video_file = genai.get_file(video_file.name)
-
-						if video_file.state.name == "FAILED":
-							print(f"  Video processing failed", flush=True)
-							sys.stdout.flush()
-						else:
-							content_parts.append(video_file)
-							print(f"  Video ready for analysis", flush=True)
-							sys.stdout.flush()
-
-					finally:
-						# Clean up temp file
-						os.unlink(tmp_path)
-
-			print(f"Total content parts: {len(content_parts)} (1 text + {len(content_parts)-1} media)", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
-
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("STEP 4: CALL GEMINI 2.0 MULTIMODAL + RAG", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-
-			try:
-				# First, get RAG context for enhanced prompt
-				rag_service = get_financing_rag_service(api_key=api_key)
-
-				# Build search query
-				query = f"{form_data.get('renovationType', '')} renovation cost estimation German market 2026"
-
-				# Retrieve relevant documents
-				relevant_docs = rag_service.retrieve_relevant_docs(query=query, k=4)
-
-				# Add RAG context to multimodal prompt
-				if relevant_docs:
-					rag_context = "\n\n=== KNOWLEDGE BASE CONTEXT ===\n"
-					for i, doc in enumerate(relevant_docs, 1):
-						rag_context += f"\n[Source {i}]: {doc.page_content[:300]}...\n"
-
-					# Update text prompt with RAG context
-					content_parts[0] = content_parts[0] + rag_context
-					print(f"[RAG] Added {len(relevant_docs)} documents to multimodal context", flush=True)
-
-				# Generate response with multimodal + RAG
-				response = model.generate_content(content_parts)
-
-				print("Response received from Gemini (Multimodal + RAG)", flush=True)
-				sys.stdout.flush()
-				print("="*80 + "\n", flush=True)
-				sys.stdout.flush()
-
-				# Parse JSON response
-				response_text = response.text.strip()
-
-				# Clean markdown code blocks
-				if response_text.startswith('```json'):
-					response_text = response_text.replace('```json', '').replace('```', '').strip()
-				elif response_text.startswith('```'):
-					response_text = response_text.replace('```', '').strip()
-
-				cost_estimate = json.loads(response_text)
-
-				print(f"Parsed cost estimate: €{cost_estimate.get('totalEstimatedCost', 0)}", flush=True)
-				sys.stdout.flush()
-				print("="*80 + "\n", flush=True)
-				sys.stdout.flush()
-
-				# Return with metadata
-				response_data = {
-					**cost_estimate,
-					'_originalPrompt': text_prompt,
-					'_formData': form_data,
-					'_multimodal': True,
-					'_filesAnalyzed': len(uploaded_files),
-					'_uploadedImages': uploaded_images_base64,  # Store images for later use
-					'_ragEnabled': True,
-					'_ragMetadata': {
-						'rag_enabled': True,
-						'backend': 'Gemini 2.0 Multimodal + RAG',
-						'documents_retrieved': len(relevant_docs) if relevant_docs else 0
-					},
-				}
-
-			except Exception as rag_error:
-				print(f"[WARNING] RAG enhancement failed: {rag_error}", flush=True)
-				print("Continuing with pure multimodal (no RAG)...", flush=True)
-
-				# Fallback: pure multimodal without RAG
-				response = model.generate_content(content_parts)
-				response_text = response.text.strip()
-
-				if response_text.startswith('```json'):
-					response_text = response_text.replace('```json', '').replace('```', '').strip()
-				elif response_text.startswith('```'):
-					response_text = response_text.replace('```', '').strip()
-
-				cost_estimate = json.loads(response_text)
-
-				response_data = {
-					**cost_estimate,
-					'_originalPrompt': text_prompt,
-					'_formData': form_data,
-					'_multimodal': True,
-					'_filesAnalyzed': len(uploaded_files),
-					'_uploadedImages': uploaded_images_base64,  # Store images for later use
-					'_ragEnabled': False,
-					'_ragMetadata': {'rag_enabled': False, 'backend': 'Gemini 2.0 Multimodal Only', 'error': str(rag_error)},
-				}
-
-			return Response(response_data, status=status.HTTP_200_OK)
-
-		except Exception as e:
-			error_message = str(e)
-			print(f"\n[ERROR] Multimodal cost estimation failed: {error_message}\n")
-
-			return Response(
-				{
-					'error': 'Failed to generate multimodal cost estimation',
-					'message': error_message
-				},
-				status=status.HTTP_500_INTERNAL_SERVER_ERROR
-			)
+        return context
 
 
 @method_decorator(csrf_exempt, name='dispatch')
 class FinancingOptionsView(APIView):
-	"""
-	API endpoint for generating COMPREHENSIVE financing options based on:
-	- Cost estimate data
-	- Photo analysis results (from Smart Photo Analysis)
-	- User's answers to 15 budget/financing questions
+    """
+    API endpoint for generating comprehensive financing options based on:
+    - Cost estimate data
+    - Photo analysis results
+    - User's answers to budget/financing questions
 
-	This endpoint provides extremely detailed financing recommendations using RAG.
-	"""
-	authentication_classes = []
-	permission_classes = [AllowAny]
+    Provides detailed financing recommendations using RAG.
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
 
-	def post(self, request):
-		"""
-		Generate comprehensive financing options
+    def post(self, request):
+        try:
+            original_prompt = request.data.get('original_prompt', '')
+            cost_estimate = request.data.get('cost_estimate', {})
+            form_data = request.data.get('form_data', {})
+            photo_analysis = request.data.get('photo_analysis', None)
+            user_answers = request.data.get('user_answers', None)
+            planning_data = request.data.get('planning_data', None)
 
-		Request body should contain:
-		- original_prompt: string (the prompt sent to Gemini for cost estimation)
-		- cost_estimate: object (the cost estimate response from Gemini)
-		- form_data: object (original form data for context)
-		- photo_analysis: object (optional - results from Smart Photo Analysis)
-		- user_answers: object (optional - answers to 15 budget questions)
-		"""
-		try:
-			import sys
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("COMPREHENSIVE FINANCING OPTIONS - STEP 1: RECEIVE DATA", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
+            logger.info(
+                "Financing options request: total=EUR %s, photo_analysis=%s, answers=%s",
+                cost_estimate.get('totalEstimatedCost', 0),
+                photo_analysis is not None,
+                user_answers is not None
+            )
 
-			# Get request data
-			original_prompt = request.data.get('original_prompt', '')
-			cost_estimate = request.data.get('cost_estimate', {})
-			form_data = request.data.get('form_data', {})
-			photo_analysis = request.data.get('photo_analysis', None)
-			user_answers = request.data.get('user_answers', None)
-			full_rag_result = request.data.get('_fullRagResult', None)
-			rag_enabled = request.data.get('_ragEnabled', False)
+            if not original_prompt or not cost_estimate:
+                return Response(
+                    {'error': 'original_prompt and cost_estimate are required'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-			# INTEGRATION: Get planning data from Planning module if available
-			planning_data = request.data.get('planning_data', None)
-			if planning_data:
-				print("="*80, flush=True)
-				sys.stdout.flush()
-				print("INTEGRATION: Planning data received for Financing Options!", flush=True)
-				sys.stdout.flush()
-				project_plan = planning_data.get('projectPlan', {})
-				api_plan = planning_data.get('apiPlanData', {})
-				print(f"  Building Type: {project_plan.get('buildingType', 'N/A')}", flush=True)
-				sys.stdout.flush()
-				print(f"  Budget: €{project_plan.get('budget', 'N/A'):,}" if project_plan.get('budget') else "  Budget: N/A", flush=True)
-				sys.stdout.flush()
-				print(f"  Location: {project_plan.get('bundesland', 'N/A')}", flush=True)
-				sys.stdout.flush()
-				print(f"  Goals: {', '.join(project_plan.get('goals', []))}", flush=True)
-				sys.stdout.flush()
-				print(f"  Financing Preference: {project_plan.get('financingPreference', 'N/A')}", flush=True)
-				sys.stdout.flush()
-				print(f"  Has Generated Plan: {'Yes' if api_plan.get('plan') else 'No'}", flush=True)
-				sys.stdout.flush()
-				print("="*80, flush=True)
-				sys.stdout.flush()
+            api_key = os.environ.get('GEMINI_API_KEY')
+            if not api_key:
+                return Response(
+                    {'error': 'Gemini API key not configured on server'},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
 
-			print(f"Original Prompt Length: {len(original_prompt)} characters", flush=True)
-			sys.stdout.flush()
-			print(f"Cost Estimate Total: €{cost_estimate.get('totalEstimatedCost', 0)}", flush=True)
-			sys.stdout.flush()
-			print(f"Form Data Keys: {list(form_data.keys())}", flush=True)
-			sys.stdout.flush()
-			print(f"Photo Analysis Available: {photo_analysis is not None}", flush=True)
-			sys.stdout.flush()
-			if photo_analysis:
-				print(f"  - Detected Issues: {len(photo_analysis.get('detectedIssues', []))}", flush=True)
-				print(f"  - Detected Features: {len(photo_analysis.get('detectedFeatures', []))}", flush=True)
-				print(f"  - Condition Score: {photo_analysis.get('photoAnalysis', {}).get('conditionScore', 'N/A')}", flush=True)
-			print(f"User Answers Available: {user_answers is not None}", flush=True)
-			sys.stdout.flush()
-			if user_answers:
-				print(f"  - Number of Answers: {len(user_answers)}", flush=True)
-				if 'rag_budget_range' in user_answers:
-					print(f"  - Budget Range: {user_answers.get('rag_budget_range')}", flush=True)
-				if 'rag_financing_method' in user_answers:
-					print(f"  - Financing Method: {user_answers.get('rag_financing_method')}", flush=True)
-				if 'rag_kfw_programs' in user_answers:
-					print(f"  - KfW Interest: {user_answers.get('rag_kfw_programs')}", flush=True)
-			print(f"RAG Enabled: {rag_enabled}", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
+            try:
+                rag_service = get_financing_rag_service(api_key=api_key)
 
-			# Validate required fields
-			if not original_prompt or not cost_estimate:
-				return Response(
-					{'error': 'original_prompt and cost_estimate are required'},
-					status=status.HTTP_400_BAD_REQUEST
-				)
+                financing_options = rag_service.analyze_financing_options_only(
+                    form_data=form_data,
+                    cost_estimate=cost_estimate,
+                    original_prompt=original_prompt,
+                    photo_analysis=photo_analysis,
+                    user_answers=user_answers,
+                    planning_data=planning_data,
+                    use_cache=False,
+                    debug_mode=False
+                )
 
-			# RAG ENABLED - Use RAG service for COMPREHENSIVE financing options
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("FINANCING OPTIONS - STEP 2: CALL RAG SERVICE (COMPREHENSIVE)", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-			print("Using RAG (ChromaDB + Gemini) for comprehensive financing analysis...", flush=True)
-			print("Including: Photo Analysis + User Budget Answers + Cost Estimate", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
+                rag_metadata = financing_options.get('metadata', {})
+                logger.info(
+                    "Financing options generated: %d recommendations",
+                    len(financing_options.get('recommendations', []))
+                )
 
-			api_key = os.environ.get('GEMINI_API_KEY')
-			if not api_key:
-				return Response(
-					{'error': 'Gemini API key not configured on server'},
-					status=status.HTTP_500_INTERNAL_SERVER_ERROR
-				)
+            except Exception as rag_error:
+                logger.warning(
+                    "RAG initialization failed, using fallback: %s",
+                    str(rag_error)[:150]
+                )
 
-			try:
-				# Get RAG service
-				rag_service = get_financing_rag_service(api_key=api_key)
+                prompt_builder = PromptBuilder()
+                financing_prompt = prompt_builder.build_financing_options_prompt(
+                    original_prompt,
+                    cost_estimate,
+                    form_data
+                )
 
-				# Analyze financing options with comprehensive RAG
-				print("[RAG] Generating COMPREHENSIVE financing options...", flush=True)
-				print(f"[RAG] Including photo analysis: {photo_analysis is not None}", flush=True)
-				print(f"[RAG] Including user answers: {user_answers is not None}", flush=True)
-				print(f"[RAG] Including planning data: {planning_data is not None}", flush=True)
-				sys.stdout.flush()
+                gemini_service = GeminiService(api_key)
+                financing_options = gemini_service.generate_financing_options(financing_prompt)
+                financing_options['_ragEnabled'] = False
+                financing_options['_geminiDirect'] = True
+                financing_options['_fallback'] = True
+                financing_options['_error'] = str(rag_error)
 
-				financing_options = rag_service.analyze_financing_options_only(
-					form_data=form_data,
-					cost_estimate=cost_estimate,
-					original_prompt=original_prompt,
-					photo_analysis=photo_analysis,
-					user_answers=user_answers,
-					planning_data=planning_data,  # INTEGRATION: Pass planning data
-					use_cache=False,
-					debug_mode=True
-				)
+            return Response(financing_options, status=status.HTTP_200_OK)
 
-				# Extract metadata for logging
-				rag_metadata = financing_options.get('metadata', {})
-				print(f"[RAG] Documents Retrieved: {rag_metadata.get('documents_retrieved', 0)}", flush=True)
-				print(f"[RAG] Sources: {rag_metadata.get('sources_used', [])}", flush=True)
-				print(f"[RAG] RAG Enabled: {rag_metadata.get('rag_enabled', False)}", flush=True)
-				sys.stdout.flush()
+        except Exception as e:
+            error_message = str(e)
+            logger.error("Financing options generation failed: %s", error_message)
 
-			except Exception as rag_error:
-				# Fallback to direct Gemini if RAG fails
-				print(f"\n[WARNING] RAG initialization failed", flush=True)
-				print(f"[DETAILS] Error: {str(rag_error)[:150]}...", flush=True)
-				print("[INFO] Reason: ChromaDB requires Python 3.12 or 3.13", flush=True)
-				print("[INFO] Your Python version: 3.14 (not yet supported)", flush=True)
-				print("[INFO] Falling back to direct Gemini API (works without RAG)...", flush=True)
-				sys.stdout.flush()
+            if "RATE_LIMIT_ERROR" in error_message:
+                return Response(
+                    {
+                        'error': 'API Rate Limit Exceeded',
+                        'message': 'Your Gemini API key has exceeded its quota limit.',
+                        'details': error_message.replace("RATE_LIMIT_ERROR: ", ""),
+                        'suggestions': [
+                            'Wait a few minutes before trying again',
+                            'Check your Google AI Studio quota at https://aistudio.google.com/',
+                            'Consider upgrading to a paid plan for higher quotas'
+                        ]
+                    },
+                    status=status.HTTP_429_TOO_MANY_REQUESTS
+                )
 
-				prompt_builder = PromptBuilder()
-				financing_prompt = prompt_builder.build_financing_options_prompt(
-					original_prompt,
-					cost_estimate,
-					form_data
-				)
-
-				gemini_service = GeminiService(api_key)
-				financing_options = gemini_service.generate_financing_options(financing_prompt)
-				financing_options['_ragEnabled'] = False
-				financing_options['_geminiDirect'] = True
-				financing_options['_fallback'] = True
-				financing_options['_error'] = str(rag_error)
-
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("FINANCING OPTIONS - STEP 3: RECEIVE AI OUTPUT FROM RAG", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-			print(">>> FINANCING OPTIONS RESPONSE <<<", flush=True)
-			sys.stdout.flush()
-			print(f"Recommendations: {len(financing_options.get('recommendations', []))}", flush=True)
-			sys.stdout.flush()
-			print(f"RAG Metadata: {financing_options.get('metadata', {})}", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
-
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("FINANCING OPTIONS - STEP 4: RETURN RESULT TO FRONTEND", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-			print("Sending financing options back to frontend...", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
-
-			return Response(financing_options, status=status.HTTP_200_OK)
-
-		except Exception as e:
-			error_message = str(e)
-			print(f"\n[ERROR] Financing options generation failed: {error_message}\n")
-
-			# Check if it's a rate limit error
-			if "RATE_LIMIT_ERROR" in error_message:
-				return Response(
-					{
-						'error': 'API Rate Limit Exceeded',
-						'message': 'Your Gemini API key has exceeded its quota limit.',
-						'details': error_message.replace("RATE_LIMIT_ERROR: ", ""),
-						'suggestions': [
-							'Wait a few minutes before trying again',
-							'Check your Google AI Studio quota at https://aistudio.google.com/',
-							'Consider upgrading to a paid plan for higher quotas'
-						]
-					},
-					status=status.HTTP_429_TOO_MANY_REQUESTS
-				)
-
-			# Generic error
-			return Response(
-				{
-					'error': 'Failed to generate financing options',
-					'message': 'An error occurred while processing your request',
-					'details': error_message
-				},
-				status=status.HTTP_500_INTERNAL_SERVER_ERROR
-			)
+            return Response(
+                {
+                    'error': 'Failed to generate financing options',
+                    'message': 'An error occurred while processing your request',
+                    'details': error_message
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 @method_decorator(csrf_exempt, name='dispatch')
 class ImageGenerationView(APIView):
-	"""
-	API endpoint for generating renovation visualization images
-	"""
-	authentication_classes = []
-	permission_classes = [AllowAny]
+    """
+    API endpoint for generating renovation visualization images.
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
 
-	def post(self, request):
-		"""
-		Generate image based on renovation details
+    def post(self, request):
+        try:
+            import google.generativeai as genai
+            from PIL import Image
 
-		Request body should contain:
-		- original_prompt: string
-		- cost_estimate: object
-		- form_data: object
-		"""
-		try:
-			import sys
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("IMAGE GENERATION - STEP 1: RECEIVE DATA FROM FRONTEND", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
+            original_prompt = request.data.get('original_prompt', '')
+            cost_estimate = request.data.get('cost_estimate', {})
+            form_data = request.data.get('form_data', {})
+            uploaded_images = request.data.get('uploaded_images', [])
 
-			original_prompt = request.data.get('original_prompt', '')
-			cost_estimate = request.data.get('cost_estimate', {})
-			form_data = request.data.get('form_data', {})
-			uploaded_images = request.data.get('uploaded_images', [])
+            logger.info(
+                "Image generation request: type=%s, uploaded_images=%d",
+                form_data.get('renovationType', 'N/A'),
+                len(uploaded_images)
+            )
 
-			print(f"Original Prompt Length: {len(original_prompt)} characters", flush=True)
-			print(f"Uploaded Images Received: {len(uploaded_images)}", flush=True)
-			sys.stdout.flush()
-			print(f"Renovation Type: {form_data.get('renovationType', 'N/A')}", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
+            if not original_prompt or not cost_estimate:
+                return Response(
+                    {'error': 'original_prompt and cost_estimate are required'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-			if not original_prompt or not cost_estimate:
-				return Response(
-					{'error': 'original_prompt and cost_estimate are required'},
-					status=status.HTTP_400_BAD_REQUEST
-				)
+            prompt_builder = PromptBuilder()
+            image_prompt = prompt_builder.build_image_generation_prompt(
+                original_prompt,
+                cost_estimate,
+                form_data
+            )
 
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("IMAGE GENERATION - STEP 2: CONSTRUCT PROMPT FOR GEMINI", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
+            if uploaded_images:
+                image_prompt += f"""
 
-			# Build the image generation prompt
-			prompt_builder = PromptBuilder()
-			image_prompt = prompt_builder.build_image_generation_prompt(
-				original_prompt,
-				cost_estimate,
-				form_data
-			)
+IMPORTANT - PHOTO-BASED GENERATION:
+The user has uploaded {len(uploaded_images)} photo(s) of their current space. You MUST analyze these photos and create an image prompt that:
+1. Maintains the EXACT layout and room structure from the uploaded photo
+2. Preserves window positions, door locations, and room shape
+3. Shows the SAME space but with the renovation improvements applied
+4. Creates a before-to-after transformation of the uploaded photo
+5. Keep the viewpoint and camera angle similar to the original photo
 
-			# If uploaded images exist, modify the prompt for photo-based generation
-			if uploaded_images and len(uploaded_images) > 0:
-				image_prompt += f"\n\nIMPORTANT - PHOTO-BASED GENERATION:\nThe user has uploaded {len(uploaded_images)} photo(s) of their current space. You MUST analyze these photos and create an image prompt that:\n1. Maintains the EXACT layout and room structure from the uploaded photo\n2. Preserves window positions, door locations, and room shape\n3. Shows the SAME space but with the renovation improvements applied\n4. Creates a 'before → after' transformation of the uploaded photo\n5. Keep the viewpoint and camera angle similar to the original photo\n\nThis is a photo-based renovation visualization, not a generic room design."
+This is a photo-based renovation visualization, not a generic room design."""
 
-			print("\n>>> META-PROMPT FOR GEMINI TEXT API <<<", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-			print(image_prompt[:500] + "...", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
+            api_key = os.environ.get('GEMINI_API_KEY')
+            if not api_key:
+                return Response(
+                    {'error': 'Gemini API key not configured on server'},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
 
-			# Get Gemini API key
-			api_key = os.environ.get('GEMINI_API_KEY')
-			if not api_key:
-				return Response(
-					{'error': 'Gemini API key not configured on server'},
-					status=status.HTTP_500_INTERNAL_SERVER_ERROR
-				)
+            genai.configure(api_key=api_key)
+            text_model = genai.GenerativeModel('gemini-2.5-flash')
 
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("IMAGE GENERATION - STEP 2.5: CALL GEMINI TEXT API FOR IMAGE DESCRIPTION", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
+            try:
+                content_parts = [image_prompt]
 
-			# Call Gemini TEXT API to generate the image description
-			import google.generativeai as genai
-			genai.configure(api_key=api_key)
-			text_model = genai.GenerativeModel('gemini-2.5-flash')
+                if uploaded_images:
+                    for img_data in uploaded_images:
+                        img_base64 = img_data.get('base64', '')
+                        img_bytes = base64.b64decode(img_base64)
+                        img = Image.open(io.BytesIO(img_bytes))
+                        content_parts.append(img)
 
-			try:
-				print("Calling Gemini TEXT API to generate image description...", flush=True)
-				sys.stdout.flush()
+                response = text_model.generate_content(content_parts)
+                description_json_text = response.text.strip()
 
-				# Prepare content parts for multimodal API call
-				content_parts = [image_prompt]
+                if description_json_text.startswith('```json'):
+                    description_json_text = description_json_text.replace('```json', '').replace('```', '').strip()
+                elif description_json_text.startswith('```'):
+                    description_json_text = description_json_text.replace('```', '').strip()
 
-				# If uploaded images exist, include them in the API call
-				if uploaded_images and len(uploaded_images) > 0:
-					print(f"Including {len(uploaded_images)} uploaded image(s) for photo-based generation...", flush=True)
-					from PIL import Image
-					import io
+                image_description_data = json.loads(description_json_text)
+                actual_image_prompt = image_description_data.get('imagePrompt', '')
 
-					for img_data in uploaded_images:
-						# Decode base64 image
-						img_base64 = img_data.get('base64', '')
-						img_bytes = base64.b64decode(img_base64)
-						img = Image.open(io.BytesIO(img_bytes))
-						content_parts.append(img)
-						print(f"  Added image: {img.size}", flush=True)
+                if not actual_image_prompt:
+                    raise ValueError(
+                        f"No imagePrompt field in Gemini response. "
+                        f"Received fields: {list(image_description_data.keys())}"
+                    )
 
-				response = text_model.generate_content(content_parts)
-				description_json_text = response.text.strip()
+            except Exception as e:
+                logger.error("Failed to generate image description: %s", str(e))
+                return Response(
+                    {'error': f'Failed to generate image description: {str(e)}'},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
 
-				print(f"\n>>> RAW GEMINI RESPONSE (first 1000 chars) <<<", flush=True)
-				sys.stdout.flush()
-				print(description_json_text[:1000], flush=True)
-				sys.stdout.flush()
-				print("="*80 + "\n", flush=True)
-				sys.stdout.flush()
+            image_service = GeminiImageService()
+            image_result = image_service.generate_image(actual_image_prompt)
 
-				# Remove markdown code blocks if present
-				if description_json_text.startswith('```json'):
-					description_json_text = description_json_text.replace('```json', '').replace('```', '').strip()
-				elif description_json_text.startswith('```'):
-					description_json_text = description_json_text.replace('```', '').strip()
+            renovation_type = form_data.get('renovationType', 'Renovation')
+            design_style = form_data.get('designStyle', 'modern')
 
-				# Parse JSON response
-				import json
-				try:
-					image_description_data = json.loads(description_json_text)
-				except json.JSONDecodeError as json_err:
-					print(f"[ERROR] Failed to parse Gemini response as JSON: {json_err}", flush=True)
-					print(f"Response text: {description_json_text}", flush=True)
-					raise ValueError(f"Gemini did not return valid JSON: {json_err}")
+            color_scheme = form_data.get('colorScheme', {})
+            main_color = color_scheme.get('main', '')
+            accent_color = color_scheme.get('accent', '')
 
-				# Extract the actual image prompt
-				actual_image_prompt = image_description_data.get('imagePrompt', '')
+            color_text = ""
+            if main_color and accent_color:
+                color_text = f" with {main_color.lower()} and {accent_color.lower()} tones"
+            elif main_color:
+                color_text = f" with {main_color.lower()} tones"
 
-				if not actual_image_prompt:
-					print(f"[ERROR] Missing imagePrompt field. Received fields: {list(image_description_data.keys())}", flush=True)
-					sys.stdout.flush()
-					print(f"Full response data: {image_description_data}", flush=True)
-					sys.stdout.flush()
-					raise ValueError(f"No imagePrompt field in Gemini response. Received fields: {list(image_description_data.keys())}")
+            user_friendly_description = (
+                f"Professional {design_style.lower()} {renovation_type.lower()} "
+                f"renovation visualization{color_text}"
+            )
 
-				print(f"[OK] Received image description from Gemini TEXT API", flush=True)
-				sys.stdout.flush()
-				print(f"Image Prompt Length: {len(actual_image_prompt)} characters", flush=True)
-				sys.stdout.flush()
-				print("="*80 + "\n", flush=True)
-				sys.stdout.flush()
+            image_result['prompt'] = user_friendly_description
+            image_result['description'] = user_friendly_description
 
-			except Exception as e:
-				print(f"[ERROR] Failed to generate image description: {str(e)}", flush=True)
-				sys.stdout.flush()
-				return Response(
-					{'error': f'Failed to generate image description: {str(e)}'},
-					status=status.HTTP_500_INTERNAL_SERVER_ERROR
-				)
+            return Response(image_result, status=status.HTTP_200_OK)
 
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("IMAGE GENERATION - STEP 3: GENERATE HIGH-QUALITY IMAGE WITH VERTEX AI", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-			print("Using Google Vertex AI Imagen 4.0 Ultra...", flush=True)
-			sys.stdout.flush()
-			print(f"Actual Image Prompt: {actual_image_prompt[:200]}...", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
+        except Exception as e:
+            error_message = str(e)
+            logger.error("Image generation failed: %s", error_message)
 
-			# Initialize Image Service
-			image_service = GeminiImageService()
+            if "RATE_LIMIT_ERROR" in error_message:
+                return Response(
+                    {
+                        'error': 'API Rate Limit Exceeded',
+                        'message': 'Your Gemini API key has exceeded its quota limit.',
+                        'details': error_message.replace("RATE_LIMIT_ERROR: ", "")
+                    },
+                    status=status.HTTP_429_TOO_MANY_REQUESTS
+                )
 
-			# Generate actual image with the REAL image prompt
-			image_result = image_service.generate_image(actual_image_prompt)
-
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("IMAGE GENERATION - STEP 4: RECEIVE IMAGE FROM API", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-			print(">>> IMAGE GENERATED SUCCESSFULLY <<<", flush=True)
-			sys.stdout.flush()
-			print(f"Image size: {image_result.get('width')}x{image_result.get('height')}", flush=True)
-			sys.stdout.flush()
-			print(f"Format: {image_result.get('image_format')}", flush=True)
-			sys.stdout.flush()
-			print(f"Base64 length: {len(image_result.get('image_base64', ''))} characters", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
-
-			# Create a clean user-friendly description
-			renovation_type = form_data.get('renovationType', 'Renovation')
-			design_style = form_data.get('designStyle', 'modern')
-
-			# Extract color scheme
-			color_scheme = form_data.get('colorScheme', {})
-			main_color = color_scheme.get('main', '')
-			accent_color = color_scheme.get('accent', '')
-
-			color_text = ""
-			if main_color and accent_color:
-				color_text = f" with {main_color.lower()} and {accent_color.lower()} tones"
-			elif main_color:
-				color_text = f" with {main_color.lower()} tones"
-
-			user_friendly_description = f"Professional {design_style.lower()} {renovation_type.lower()} renovation visualization{color_text}"
-
-			# Replace the raw prompt with user-friendly description
-			image_result['prompt'] = user_friendly_description
-			image_result['description'] = user_friendly_description
-
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("IMAGE GENERATION - STEP 5: RETURN RESULT TO FRONTEND", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-			print("Sending generated image back to frontend...", flush=True)
-			sys.stdout.flush()
-			print(f"Description: {user_friendly_description}", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
-
-			return Response(image_result, status=status.HTTP_200_OK)
-
-		except Exception as e:
-			error_message = str(e)
-			print(f"\n[ERROR] Image generation failed: {error_message}\n")
-
-			if "RATE_LIMIT_ERROR" in error_message:
-				return Response(
-					{
-						'error': 'API Rate Limit Exceeded',
-						'message': 'Your Gemini API key has exceeded its quota limit.',
-						'details': error_message.replace("RATE_LIMIT_ERROR: ", "")
-					},
-					status=status.HTTP_429_TOO_MANY_REQUESTS
-				)
-
-			return Response(
-				{
-					'error': 'Failed to generate image description',
-					'message': error_message
-				},
-				status=status.HTTP_500_INTERNAL_SERVER_ERROR
-			)
+            return Response(
+                {
+                    'error': 'Failed to generate image description',
+                    'message': error_message
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 @method_decorator(csrf_exempt, name='dispatch')
 class AIChatView(APIView):
-	"""
-	API endpoint for AI chat assistant
-	Receives user messages and returns AI responses with full logging
-	"""
-	authentication_classes = []
-	permission_classes = [AllowAny]
+    """
+    API endpoint for AI chat assistant.
+    Receives user messages and returns AI responses.
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
 
-	def post(self, request):
-		"""
-		Handle AI chat messages
-
-		Request body should contain:
-		- message: string (user's message)
-		- conversation_history: list (optional, previous messages)
-		"""
-		try:
-			print("\n" + "="*80)
-			print("AI CHAT REQUEST RECEIVED")
-			print("="*80)
-
-			# Get request data
-			user_message = request.data.get('message', '')
-			conversation_history = request.data.get('conversation_history', [])
-
-			print(f"User Message: {user_message}")
-			print(f"Conversation History Length: {len(conversation_history)} messages")
-			print("="*80 + "\n")
-
-			if not user_message:
-				return Response(
-					{'error': 'Message is required'},
-					status=status.HTTP_400_BAD_REQUEST
-				)
-
-			# Get Gemini API key from environment
-			api_key = os.environ.get('GEMINI_API_KEY')
-			if not api_key:
-				return Response(
-					{'error': 'Gemini API key not configured on server'},
-					status=status.HTTP_500_INTERNAL_SERVER_ERROR
-				)
-
-			print("\n" + "="*80)
-			print("BUILDING CHAT PROMPT FOR GEMINI")
-			print("="*80)
-
-			# Build the full prompt with knowledge base
-			knowledge_base = """
+    KNOWLEDGE_BASE = """
 You are a helpful German home renovation financing advisor. You help users understand financing options for home renovations in Germany.
 
 # Main Financing Options in Germany
 
 ## 1. Modernisierungskredit (Modernisation Loan)
 - Personal loan for home renovations, usually unsecured
-- Up to €50,000–€80,000
+- Up to EUR 50,000-80,000
 - Used for: Bathroom/kitchen upgrades, energy-efficient windows, heating, insulation
 
 ## 2. Baufinanzierung / Nachfinanzierung
@@ -1160,12 +710,12 @@ You are a helpful German home renovation financing advisor. You help users under
 - For larger renovations and structural work
 - Can extend existing mortgage or take a second one
 
-## 3. KfW Förderkredite (State-Subsidised Loans)
+## 3. KfW Forderkredite (State-Subsidised Loans)
 - Low-interest loans via KfW Bank
 - Distributed through local banks
 - For: Energy-efficient renovations, renewable energy, barrier-free conversions
 
-## 4. BAFA Zuschüsse (Cash Grants)
+## 4. BAFA Zuschusse (Cash Grants)
 - Direct subsidies from BAFA
 - For: Heating systems, renewable energy (heat pumps, solar thermal)
 - No repayment required
@@ -1177,775 +727,545 @@ You are a helpful German home renovation financing advisor. You help users under
 - Covers: Insulation, windows, heating
 - Requirement: Apply before construction starts, energy consultant required
 - Interest rate: 0.01% - 1.5%
-- Max amount: €150,000
+- Max amount: EUR 150,000
 
 ## KfW Programme 262 - BEG Renovation Grant
 - Direct grant for energy-efficient renovations
-- Up to €75,000 (up to 50% subsidy)
+- Up to EUR 75,000 (up to 50% subsidy)
 - No repayment needed
 - Can be combined with loans
 
-## KfW Programme 159 – Barrier-Free Conversion
+## KfW Programme 159 - Barrier-Free Conversion
 - For accessibility improvements
 - Bathrooms, stairs, ramps
 - No energy efficiency requirement
-- Up to €50,000
+- Up to EUR 50,000
 
 ## BAFA "Heizen mit Erneuerbaren Energien"
 - Renewable heating systems
 - Heat pumps, biomass, solar thermal
 - Up to 40% subsidy
-- Max €70,000
+- Max EUR 70,000
 - Apply directly via BAFA portal
 
 Provide helpful, accurate information based on this knowledge. Be friendly and encouraging.
 """
 
-			# Build conversation context
-			full_prompt = knowledge_base + "\n\n"
+    def post(self, request):
+        try:
+            import requests
 
-			# Add conversation history
-			for msg in conversation_history:
-				if msg.get('role') == 'user':
-					full_prompt += f"User: {msg.get('content', '')}\n"
-				elif msg.get('role') == 'assistant':
-					full_prompt += f"Assistant: {msg.get('content', '')}\n"
+            user_message = request.data.get('message', '')
+            conversation_history = request.data.get('conversation_history', [])
 
-			# Add current user message
-			full_prompt += f"User: {user_message}\nAssistant:"
+            if not user_message:
+                return Response(
+                    {'error': 'Message is required'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-			print("PROMPT BEING SENT TO GEMINI:")
-			print("-" * 80)
-			# Print first 500 chars of prompt for visibility
-			preview = full_prompt[-800:] if len(full_prompt) > 800 else full_prompt
-			print(preview)
-			print("-" * 80)
-			print(f"Total prompt length: {len(full_prompt)} characters")
-			print("="*80 + "\n")
+            api_key = os.environ.get('GEMINI_API_KEY')
+            if not api_key:
+                return Response(
+                    {'error': 'Gemini API key not configured on server'},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
 
-			print("\n" + "="*80)
-			print("CALLING GEMINI API")
-			print("="*80)
+            full_prompt = self.KNOWLEDGE_BASE + "\n\n"
 
-			# Call Gemini API
-			import requests
+            for msg in conversation_history:
+                if msg.get('role') == 'user':
+                    full_prompt += f"User: {msg.get('content', '')}\n"
+                elif msg.get('role') == 'assistant':
+                    full_prompt += f"Assistant: {msg.get('content', '')}\n"
 
-			model = "gemini-2.5-flash-lite"
-			api_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            full_prompt += f"User: {user_message}\nAssistant:"
 
-			payload = {
-				"contents": [{"parts": [{"text": full_prompt}]}],
-				"generationConfig": {
-					"temperature": 0.7,
-					"maxOutputTokens": 800,
-					"topP": 0.95,
-					"topK": 40
-				}
-			}
+            model = "gemini-2.5-flash-lite"
+            api_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
 
-			print(f"API URL: {api_url[:80]}...")
-			print(f"Model: {model}")
-			print("Sending request...")
+            payload = {
+                "contents": [{"parts": [{"text": full_prompt}]}],
+                "generationConfig": {
+                    "temperature": 0.7,
+                    "maxOutputTokens": 800,
+                    "topP": 0.95,
+                    "topK": 40
+                }
+            }
 
-			response = requests.post(
-				api_url,
-				json=payload,
-				headers={"Content-Type": "application/json"},
-				timeout=30
-			)
+            response = requests.post(
+                api_url,
+                json=payload,
+                headers={"Content-Type": "application/json"},
+                timeout=30
+            )
 
-			print(f"Response Status: {response.status_code}")
+            if not response.ok:
+                error_data = response.json()
+                error_msg = error_data.get('error', {}).get('message', 'Unknown error')
+                return Response(
+                    {'error': f'Gemini API error: {error_msg}'},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
 
-			if not response.ok:
-				error_data = response.json()
-				error_msg = error_data.get('error', {}).get('message', 'Unknown error')
-				print(f"ERROR: {error_msg}")
-				print("="*80 + "\n")
+            data = response.json()
+            ai_response = data['candidates'][0]['content']['parts'][0]['text']
 
-				return Response(
-					{'error': f'Gemini API error: {error_msg}'},
-					status=status.HTTP_500_INTERNAL_SERVER_ERROR
-				)
+            return Response({'response': ai_response}, status=status.HTTP_200_OK)
 
-			data = response.json()
-			ai_response = data['candidates'][0]['content']['parts'][0]['text']
-
-			print("\n" + "="*80)
-			print("GEMINI API RESPONSE")
-			print("="*80)
-			print(f"Response Length: {len(ai_response)} characters")
-			print("Response Preview:")
-			print("-" * 80)
-			preview = ai_response[:500] if len(ai_response) > 500 else ai_response
-			print(preview)
-			if len(ai_response) > 500:
-				print("...")
-			print("-" * 80)
-			print("="*80 + "\n")
-
-			print("\n" + "="*80)
-			print("SENDING RESPONSE TO FRONTEND")
-			print("="*80 + "\n")
-
-			return Response({'response': ai_response}, status=status.HTTP_200_OK)
-
-		except Exception as e:
-			error_message = str(e)
-			print(f"\n[ERROR] AI Chat failed: {error_message}\n")
-
-			return Response(
-				{
-					'error': 'Failed to get AI response',
-					'message': error_message
-				},
-				status=status.HTTP_500_INTERNAL_SERVER_ERROR
-			)
+        except Exception as e:
+            logger.error("AI Chat failed: %s", str(e))
+            return Response(
+                {
+                    'error': 'Failed to get AI response',
+                    'message': str(e)
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 @method_decorator(csrf_exempt, name='dispatch')
 class SaveFinancingResultView(APIView):
-	"""
-	API endpoint for saving financing analysis results
-	"""
-	authentication_classes = []
-	permission_classes = [AllowAny]
+    """
+    API endpoint for saving financing analysis results.
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
 
-	def post(self, request):
-		"""
-		Save a financing result
+    def post(self, request):
+        try:
+            from core.models import FinancingResult
 
-		Request body should contain:
-		- form_data: object (the form data)
-		- cost_estimate: object (cost estimation results)
-		- financing_options: object (optional)
-		- image_description: object (optional)
-		- result_name: string (optional)
-		- notes: string (optional)
-		- user_identifier: string (optional)
-		"""
-		try:
-			from core.models import FinancingResult
-			from decimal import Decimal
+            form_data = request.data.get('form_data', {})
+            cost_estimate = request.data.get('cost_estimate', {})
+            financing_options = request.data.get('financing_options')
+            image_description = request.data.get('image_description')
+            result_name = request.data.get('result_name', '')
+            notes = request.data.get('notes', '')
+            user_identifier = request.data.get('user_identifier', '')
+            rag_metadata = request.data.get('_ragMetadata', {})
 
-			# Get request data
-			form_data = request.data.get('form_data', {})
-			cost_estimate = request.data.get('cost_estimate', {})
-			financing_options = request.data.get('financing_options')
-			image_description = request.data.get('image_description')
-			result_name = request.data.get('result_name', '')
-			notes = request.data.get('notes', '')
-			user_identifier = request.data.get('user_identifier', '')
-			rag_metadata = request.data.get('_ragMetadata', {})
+            if not form_data or not cost_estimate:
+                return Response(
+                    {'error': 'form_data and cost_estimate are required'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-			# Validate required data
-			if not form_data or not cost_estimate:
-				return Response(
-					{'error': 'form_data and cost_estimate are required'},
-					status=status.HTTP_400_BAD_REQUEST
-				)
+            renovation_type = form_data.get('renovationType', 'unknown')
+            property_location = form_data.get('propertyLocation', '')
 
-			# Extract renovation type
-			renovation_type = form_data.get('renovationType', 'unknown')
-			property_location = form_data.get('propertyLocation', '')
+            total_cost = Decimal(str(cost_estimate.get('totalEstimatedCost', 0)))
+            cost_breakdown = cost_estimate.get('breakdown', [])
+            cost_explanation = cost_estimate.get('explanation', '')
 
-			# Extract cost data
-			total_cost = Decimal(str(cost_estimate.get('totalEstimatedCost', 0)))
-			cost_breakdown = cost_estimate.get('breakdown', [])
-			cost_explanation = cost_estimate.get('explanation', '')
+            result = FinancingResult.objects.create(
+                renovation_type=renovation_type,
+                property_location=property_location,
+                form_data=form_data,
+                total_estimated_cost=total_cost,
+                cost_breakdown=cost_breakdown,
+                cost_explanation=cost_explanation,
+                financing_options=financing_options.get('recommendations') if financing_options else None,
+                financing_summary=financing_options.get('summary') if financing_options else None,
+                image_base64=image_description.get('image_base64') if image_description else None,
+                image_prompt=image_description.get('prompt') if image_description else None,
+                rag_enabled=rag_metadata.get('rag_enabled', False),
+                rag_metadata=rag_metadata,
+                result_name=result_name,
+                notes=notes,
+                user_identifier=user_identifier,
+            )
 
-			# Create financing result
-			result = FinancingResult.objects.create(
-				renovation_type=renovation_type,
-				property_location=property_location,
-				form_data=form_data,
-				total_estimated_cost=total_cost,
-				cost_breakdown=cost_breakdown,
-				cost_explanation=cost_explanation,
-				financing_options=financing_options.get('recommendations') if financing_options else None,
-				financing_summary=financing_options.get('summary') if financing_options else None,
-				image_base64=image_description.get('image_base64') if image_description else None,
-				image_prompt=image_description.get('prompt') if image_description else None,
-				rag_enabled=rag_metadata.get('rag_enabled', False),
-				rag_metadata=rag_metadata,
-				result_name=result_name,
-				notes=notes,
-				user_identifier=user_identifier,
-			)
+            logger.info("Saved financing result ID: %d", result.id)
 
-			print(f"[SUCCESS] Saved financing result ID: {result.id}")
+            return Response({
+                'success': True,
+                'result_id': result.id,
+                'message': 'Financing result saved successfully',
+                'result': result.get_summary()
+            }, status=status.HTTP_201_CREATED)
 
-			return Response({
-				'success': True,
-				'result_id': result.id,
-				'message': 'Financing result saved successfully',
-				'result': result.get_summary()
-			}, status=status.HTTP_201_CREATED)
-
-		except Exception as e:
-			error_message = str(e)
-			print(f"[ERROR] Failed to save financing result: {error_message}")
-
-			return Response(
-				{
-					'error': 'Failed to save financing result',
-					'message': error_message
-				},
-				status=status.HTTP_500_INTERNAL_SERVER_ERROR
-			)
+        except Exception as e:
+            logger.error("Failed to save financing result: %s", str(e))
+            return Response(
+                {
+                    'error': 'Failed to save financing result',
+                    'message': str(e)
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 @method_decorator(csrf_exempt, name='dispatch')
 class FinancingResultsListView(APIView):
-	"""
-	API endpoint for listing all saved financing results
-	"""
-	authentication_classes = []
-	permission_classes = [AllowAny]
+    """
+    API endpoint for listing all saved financing results.
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
 
-	def get(self, request):
-		"""
-		List all financing results (optionally filtered by user_identifier)
-		Query params:
-		- user_identifier: string (optional)
-		- renovation_type: string (optional)
-		- limit: int (optional, default 50)
-		"""
-		try:
-			from core.models import FinancingResult
+    def get(self, request):
+        try:
+            from core.models import FinancingResult
 
-			# Get query parameters
-			user_identifier = request.query_params.get('user_identifier', '')
-			renovation_type = request.query_params.get('renovation_type', '')
-			limit = int(request.query_params.get('limit', 50))
+            user_identifier = request.query_params.get('user_identifier', '')
+            renovation_type = request.query_params.get('renovation_type', '')
+            limit = int(request.query_params.get('limit', 50))
 
-			# Build query
-			queryset = FinancingResult.objects.all()
+            queryset = FinancingResult.objects.all()
 
-			if user_identifier:
-				queryset = queryset.filter(user_identifier=user_identifier)
+            if user_identifier:
+                queryset = queryset.filter(user_identifier=user_identifier)
 
-			if renovation_type:
-				queryset = queryset.filter(renovation_type=renovation_type)
+            if renovation_type:
+                queryset = queryset.filter(renovation_type=renovation_type)
 
-			# Apply limit
-			queryset = queryset[:limit]
+            queryset = queryset[:limit]
+            results = [result.get_summary() for result in queryset]
 
-			# Get summaries
-			results = [result.get_summary() for result in queryset]
+            return Response({
+                'success': True,
+                'count': len(results),
+                'results': results
+            }, status=status.HTTP_200_OK)
 
-			return Response({
-				'success': True,
-				'count': len(results),
-				'results': results
-			}, status=status.HTTP_200_OK)
-
-		except Exception as e:
-			error_message = str(e)
-			print(f"[ERROR] Failed to list financing results: {error_message}")
-
-			return Response(
-				{
-					'error': 'Failed to list financing results',
-					'message': error_message
-				},
-				status=status.HTTP_500_INTERNAL_SERVER_ERROR
-			)
+        except Exception as e:
+            logger.error("Failed to list financing results: %s", str(e))
+            return Response(
+                {
+                    'error': 'Failed to list financing results',
+                    'message': str(e)
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 @method_decorator(csrf_exempt, name='dispatch')
 class FinancingResultDetailView(APIView):
-	"""
-	API endpoint for retrieving, updating, and deleting a specific financing result
-	"""
-	authentication_classes = []
-	permission_classes = [AllowAny]
+    """
+    API endpoint for retrieving, updating, and deleting a specific financing result.
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
 
-	def get(self, request, result_id):
-		"""Get a specific financing result by ID"""
-		try:
-			from core.models import FinancingResult
+    def get(self, request, result_id):
+        try:
+            from core.models import FinancingResult
 
-			result = FinancingResult.objects.get(id=result_id)
+            result = FinancingResult.objects.get(id=result_id)
 
-			return Response({
-				'success': True,
-				'result': result.get_full_data()
-			}, status=status.HTTP_200_OK)
+            return Response({
+                'success': True,
+                'result': result.get_full_data()
+            }, status=status.HTTP_200_OK)
 
-		except FinancingResult.DoesNotExist:
-			return Response(
-				{'error': 'Financing result not found'},
-				status=status.HTTP_404_NOT_FOUND
-			)
-		except Exception as e:
-			error_message = str(e)
-			print(f"[ERROR] Failed to retrieve financing result: {error_message}")
+        except FinancingResult.DoesNotExist:
+            return Response(
+                {'error': 'Financing result not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except Exception as e:
+            logger.error("Failed to retrieve financing result: %s", str(e))
+            return Response(
+                {
+                    'error': 'Failed to retrieve financing result',
+                    'message': str(e)
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
-			return Response(
-				{
-					'error': 'Failed to retrieve financing result',
-					'message': error_message
-				},
-				status=status.HTTP_500_INTERNAL_SERVER_ERROR
-			)
+    def patch(self, request, result_id):
+        try:
+            from core.models import FinancingResult
 
-	def patch(self, request, result_id):
-		"""Update a financing result (name, notes, etc.)"""
-		try:
-			from core.models import FinancingResult
+            result = FinancingResult.objects.get(id=result_id)
 
-			result = FinancingResult.objects.get(id=result_id)
+            if 'result_name' in request.data:
+                result.result_name = request.data['result_name']
 
-			# Update fields if provided
-			if 'result_name' in request.data:
-				result.result_name = request.data['result_name']
+            if 'notes' in request.data:
+                result.notes = request.data['notes']
 
-			if 'notes' in request.data:
-				result.notes = request.data['notes']
+            if 'financing_options' in request.data:
+                financing_opts = request.data['financing_options']
+                result.financing_options = financing_opts.get('recommendations')
+                result.financing_summary = financing_opts.get('summary')
 
-			if 'financing_options' in request.data:
-				financing_opts = request.data['financing_options']
-				result.financing_options = financing_opts.get('recommendations')
-				result.financing_summary = financing_opts.get('summary')
+            if 'image_description' in request.data:
+                image_desc = request.data['image_description']
+                result.image_base64 = image_desc.get('image_base64')
+                result.image_prompt = image_desc.get('prompt')
 
-			if 'image_description' in request.data:
-				image_desc = request.data['image_description']
-				result.image_base64 = image_desc.get('image_base64')
-				result.image_prompt = image_desc.get('prompt')
+            result.save()
 
-			result.save()
+            return Response({
+                'success': True,
+                'message': 'Financing result updated successfully',
+                'result': result.get_summary()
+            }, status=status.HTTP_200_OK)
 
-			return Response({
-				'success': True,
-				'message': 'Financing result updated successfully',
-				'result': result.get_summary()
-			}, status=status.HTTP_200_OK)
+        except FinancingResult.DoesNotExist:
+            return Response(
+                {'error': 'Financing result not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except Exception as e:
+            logger.error("Failed to update financing result: %s", str(e))
+            return Response(
+                {
+                    'error': 'Failed to update financing result',
+                    'message': str(e)
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
-		except FinancingResult.DoesNotExist:
-			return Response(
-				{'error': 'Financing result not found'},
-				status=status.HTTP_404_NOT_FOUND
-			)
-		except Exception as e:
-			error_message = str(e)
-			print(f"[ERROR] Failed to update financing result: {error_message}")
+    def delete(self, request, result_id):
+        try:
+            from core.models import FinancingResult
 
-			return Response(
-				{
-					'error': 'Failed to update financing result',
-					'message': error_message
-				},
-				status=status.HTTP_500_INTERNAL_SERVER_ERROR
-			)
+            result = FinancingResult.objects.get(id=result_id)
+            result.delete()
 
-	def delete(self, request, result_id):
-		"""Delete a financing result"""
-		try:
-			from core.models import FinancingResult
+            return Response({
+                'success': True,
+                'message': 'Financing result deleted successfully'
+            }, status=status.HTTP_200_OK)
 
-			result = FinancingResult.objects.get(id=result_id)
-			result.delete()
-
-			return Response({
-				'success': True,
-				'message': 'Financing result deleted successfully'
-			}, status=status.HTTP_200_OK)
-
-		except FinancingResult.DoesNotExist:
-			return Response(
-				{'error': 'Financing result not found'},
-				status=status.HTTP_404_NOT_FOUND
-			)
-		except Exception as e:
-			error_message = str(e)
-			print(f"[ERROR] Failed to delete financing result: {error_message}")
-
-			return Response(
-				{
-					'error': 'Failed to delete financing result',
-					'message': error_message
-				},
-				status=status.HTTP_500_INTERNAL_SERVER_ERROR
-			)
+        except FinancingResult.DoesNotExist:
+            return Response(
+                {'error': 'Financing result not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        except Exception as e:
+            logger.error("Failed to delete financing result: %s", str(e))
+            return Response(
+                {
+                    'error': 'Failed to delete financing result',
+                    'message': str(e)
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 @method_decorator(csrf_exempt, name='dispatch')
 class SmartPhotoAnalysisView(APIView):
-	"""
-	API endpoint for intelligent photo analysis and dynamic question generation.
+    """
+    API endpoint for intelligent photo analysis and dynamic question generation.
 
-	This endpoint analyzes uploaded photos using Gemini multimodal AI to:
-	1. Detect current condition, issues, and features in the space
-	2. Generate smart, targeted questions based on what AI sees
-	3. Provide 99% accurate estimates by combining visual + user input data
-	"""
-	authentication_classes = []
-	permission_classes = [AllowAny]
-	parser_classes = [MultiPartParser, FormParser, JSONParser]
+    This endpoint analyzes uploaded photos using Gemini multimodal AI to:
+    1. Detect current condition, issues, and features in the space
+    2. Generate smart, targeted questions based on what AI sees
+    3. Provide accurate estimates by combining visual + user input data
+    """
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
-	def post(self, request):
-		"""
-		Analyze uploaded photos and generate smart questions.
+    def post(self, request):
+        try:
+            import time
+            import google.generativeai as genai
+            from PIL import Image
 
-		Request should contain:
-		- renovation_type: string (bathroom, kitchen, etc.)
-		- files: Multiple uploaded images/videos
+            renovation_type = request.data.get('renovation_type', '')
+            if not isinstance(renovation_type, str):
+                renovation_type = str(renovation_type)
 
-		Returns:
-		- photoAnalysis: Detailed analysis of what AI detected
-		- smartQuestions: Dynamically generated questions based on analysis
-		- detectedFeatures: List of detected features
-		- detectedIssues: List of detected issues/problems
-		"""
-		try:
-			import sys
-			import google.generativeai as genai
-			from PIL import Image
-			import io
+            uploaded_files = request.FILES.getlist('files')
 
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("SMART PHOTO ANALYSIS - STEP 1: RECEIVE PHOTOS", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
+            planning_data = None
+            planning_data_str = request.data.get('planning_data', None)
+            if planning_data_str:
+                try:
+                    planning_data = json.loads(planning_data_str)
+                except json.JSONDecodeError as e:
+                    logger.warning("Failed to parse planning data: %s", e)
+                    planning_data = None
 
-			# Get renovation type
-			renovation_type = request.data.get('renovation_type', '')
-			if isinstance(renovation_type, str) == False:
-				renovation_type = str(renovation_type)
+            logger.info(
+                "Smart photo analysis: type=%s, files=%d, planning=%s",
+                renovation_type,
+                len(uploaded_files),
+                planning_data is not None
+            )
 
-			# Get uploaded files
-			uploaded_files = request.FILES.getlist('files')
+            if not renovation_type:
+                return Response(
+                    {'error': 'renovation_type is required'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-			# INTEGRATION: Get planning data from Planning module if available
-			planning_data = None
-			planning_data_str = request.data.get('planning_data', None)
-			if planning_data_str:
-				try:
-					planning_data = json.loads(planning_data_str)
-					print("="*80, flush=True)
-					sys.stdout.flush()
-					print("INTEGRATION: Planning data received from Planning module!", flush=True)
-					sys.stdout.flush()
-					project_plan = planning_data.get('projectPlan', {})
-					api_plan = planning_data.get('apiPlanData', {})
-					print(f"  Building Type: {project_plan.get('buildingType', 'N/A')}", flush=True)
-					sys.stdout.flush()
-					print(f"  Budget: €{project_plan.get('budget', 'N/A'):,}" if project_plan.get('budget') else "  Budget: N/A", flush=True)
-					sys.stdout.flush()
-					print(f"  Location: {project_plan.get('bundesland', 'N/A')}", flush=True)
-					sys.stdout.flush()
-					print(f"  Goals: {', '.join(project_plan.get('goals', []))}", flush=True)
-					sys.stdout.flush()
-					print(f"  Has Generated Plan: {'Yes' if api_plan.get('plan') else 'No'}", flush=True)
-					sys.stdout.flush()
-					if api_plan.get('plan'):
-						print(f"  Plan Phases: {len(api_plan['plan'].get('phases', []))}", flush=True)
-						sys.stdout.flush()
-					print("="*80, flush=True)
-					sys.stdout.flush()
-				except json.JSONDecodeError as e:
-					print(f"Warning: Failed to parse planning data: {e}", flush=True)
-					sys.stdout.flush()
-					planning_data = None
+            if not uploaded_files:
+                return Response(
+                    {'error': 'At least one photo is required for smart analysis'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
-			print(f"Renovation Type: {renovation_type}", flush=True)
-			sys.stdout.flush()
-			print(f"Uploaded files: {len(uploaded_files)} files", flush=True)
-			sys.stdout.flush()
-			for f in uploaded_files:
-				print(f"  - {f.name} ({f.content_type}, {f.size} bytes)", flush=True)
-				sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
+            api_key = os.environ.get('GEMINI_API_KEY')
+            if not api_key:
+                return Response(
+                    {'error': 'Gemini API key not configured'},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
 
-			# Validate
-			if not renovation_type:
-				return Response(
-					{'error': 'renovation_type is required'},
-					status=status.HTTP_400_BAD_REQUEST
-				)
+            genai.configure(api_key=api_key)
+            model = genai.GenerativeModel('gemini-2.5-flash')
 
-			if not uploaded_files:
-				return Response(
-					{'error': 'At least one photo is required for smart analysis'},
-					status=status.HTTP_400_BAD_REQUEST
-				)
+            analysis_prompt = self._build_photo_analysis_prompt(renovation_type, planning_data)
 
-			# Get Gemini API key
-			api_key = os.environ.get('GEMINI_API_KEY')
-			if not api_key:
-				return Response(
-					{'error': 'Gemini API key not configured'},
-					status=status.HTTP_500_INTERNAL_SERVER_ERROR
-				)
+            content_parts = [analysis_prompt]
+            uploaded_images_base64 = []
 
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("STEP 2: BUILD SMART ANALYSIS PROMPT", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
+            for uploaded_file in uploaded_files:
+                file_content = uploaded_file.read()
+                file_type = uploaded_file.content_type
 
-			# Configure Gemini
-			genai.configure(api_key=api_key)
-			model = genai.GenerativeModel('gemini-2.5-flash')
+                if file_type.startswith('image/'):
+                    image = Image.open(io.BytesIO(file_content))
+                    content_parts.append(image)
 
-			# Build the comprehensive photo analysis prompt
-			# INTEGRATION: Pass planning data to enhance prompt with project context
-			analysis_prompt = self._build_photo_analysis_prompt(renovation_type, planning_data)
+                    uploaded_images_base64.append({
+                        'name': uploaded_file.name,
+                        'type': file_type,
+                        'base64': base64.b64encode(file_content).decode('utf-8')
+                    })
 
-			print(f"Analysis prompt length: {len(analysis_prompt)} characters", flush=True)
-			print(f"Planning data integrated: {'Yes' if planning_data else 'No'}", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
+                elif file_type.startswith('video/'):
+                    with tempfile.NamedTemporaryFile(
+                        delete=False,
+                        suffix=os.path.splitext(uploaded_file.name)[1]
+                    ) as tmp:
+                        tmp.write(file_content)
+                        tmp_path = tmp.name
 
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("STEP 3: PROCESS UPLOADED IMAGES", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
+                    try:
+                        video_file = genai.upload_file(tmp_path)
 
-			# Prepare content parts for multimodal call
-			content_parts = [analysis_prompt]
-			uploaded_images_base64 = []
+                        while video_file.state.name == "PROCESSING":
+                            time.sleep(2)
+                            video_file = genai.get_file(video_file.name)
 
-			for uploaded_file in uploaded_files:
-				file_content = uploaded_file.read()
-				file_type = uploaded_file.content_type
+                        if video_file.state.name == "ACTIVE":
+                            content_parts.append(video_file)
 
-				print(f"Processing {uploaded_file.name}...", flush=True)
-				sys.stdout.flush()
+                    finally:
+                        os.unlink(tmp_path)
 
-				if file_type.startswith('image/'):
-					image = Image.open(io.BytesIO(file_content))
-					content_parts.append(image)
-					print(f"  Added image: {image.size}", flush=True)
-					sys.stdout.flush()
+            response = model.generate_content(content_parts)
+            analysis_result = self._parse_analysis_response(response.text)
 
-					# Store for later use
-					uploaded_images_base64.append({
-						'name': uploaded_file.name,
-						'type': file_type,
-						'base64': base64.b64encode(file_content).decode('utf-8')
-					})
+            ai_questions = analysis_result.get('smartQuestions', [])
+            ai_question_count = len(ai_questions)
 
-				elif file_type.startswith('video/'):
-					# Upload video to Gemini File API
-					print(f"  Uploading video to Gemini File API...", flush=True)
-					sys.stdout.flush()
+            try:
+                rag_service = get_financing_rag_service(api_key=api_key)
+                query = f"{renovation_type} renovation German financing KfW BAFA budget cost estimation DIN standards"
+                relevant_docs = rag_service.retrieve_relevant_docs(query=query, k=6)
 
-					import tempfile
-					import time
-					with tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(uploaded_file.name)[1]) as tmp:
-						tmp.write(file_content)
-						tmp_path = tmp.name
+                if relevant_docs:
+                    all_rag_questions = self._generate_rag_questions(
+                        renovation_type, relevant_docs, analysis_result
+                    )
 
-					try:
-						video_file = genai.upload_file(tmp_path)
-						print(f"  Uploaded video: {video_file.uri}", flush=True)
-						sys.stdout.flush()
+                    questions_needed = max(0, 15 - ai_question_count)
 
-						while video_file.state.name == "PROCESSING":
-							print("  Waiting for video processing...", flush=True)
-							sys.stdout.flush()
-							time.sleep(2)
-							video_file = genai.get_file(video_file.name)
+                    if questions_needed > 0:
+                        existing_ids = {q.get('id', '') for q in ai_questions}
 
-						if video_file.state.name == "ACTIVE":
-							content_parts.append(video_file)
-							print(f"  Video ready for analysis", flush=True)
-							sys.stdout.flush()
+                        priority_categories = [
+                            'BUDGET', 'FINANCING', 'GERMAN FINANCING',
+                            'HIDDEN COSTS', 'QUALITY', 'SCOPE'
+                        ]
+                        selected_rag_questions = []
 
-					finally:
-						os.unlink(tmp_path)
+                        for category in priority_categories:
+                            if len(selected_rag_questions) >= questions_needed:
+                                break
+                            for q in all_rag_questions:
+                                if len(selected_rag_questions) >= questions_needed:
+                                    break
+                                if q.get('id') not in existing_ids and category in q.get('category', ''):
+                                    selected_rag_questions.append(q)
+                                    existing_ids.add(q.get('id'))
 
-			print(f"Total content parts: {len(content_parts)} (1 text + {len(content_parts)-1} media)", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
+                        for q in all_rag_questions:
+                            if len(selected_rag_questions) >= questions_needed:
+                                break
+                            if q.get('id') not in existing_ids:
+                                selected_rag_questions.append(q)
+                                existing_ids.add(q.get('id'))
 
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("STEP 4: CALL GEMINI MULTIMODAL FOR PHOTO ANALYSIS", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
+                        analysis_result['smartQuestions'].extend(selected_rag_questions)
+                        analysis_result['ragEnhanced'] = True
+                        analysis_result['ragQuestionsAdded'] = len(selected_rag_questions)
+                    else:
+                        analysis_result['ragEnhanced'] = True
+                        analysis_result['ragQuestionsAdded'] = 0
+                else:
+                    analysis_result['ragEnhanced'] = False
 
-			# Call Gemini with multimodal content
-			response = model.generate_content(content_parts)
+            except Exception as rag_error:
+                logger.warning("RAG enhancement failed: %s", str(rag_error)[:150])
+                analysis_result['ragEnhanced'] = False
 
-			print("AI Analysis received!", flush=True)
-			sys.stdout.flush()
-			print(f"Response length: {len(response.text)} characters", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
+                if ai_question_count < 15:
+                    fallback_questions = self._generate_rag_questions(
+                        renovation_type, [], analysis_result
+                    )
+                    questions_needed = 15 - len(analysis_result.get('smartQuestions', []))
+                    if questions_needed > 0:
+                        analysis_result['smartQuestions'].extend(
+                            fallback_questions[:questions_needed]
+                        )
 
-			# Parse the JSON response
-			analysis_result = self._parse_analysis_response(response.text)
+            final_questions = analysis_result.get('smartQuestions', [])
+            if len(final_questions) > 15:
+                analysis_result['smartQuestions'] = final_questions[:15]
 
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("STEP 5: ENHANCE QUESTIONS WITH RAG KNOWLEDGE (TARGET: 15 QUESTIONS)", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
+            analysis_result['filesAnalyzed'] = len(uploaded_files)
+            analysis_result['renovationType'] = renovation_type
+            analysis_result['uploadedImages'] = uploaded_images_base64
 
-			# Get AI-generated questions count
-			ai_questions = analysis_result.get('smartQuestions', [])
-			ai_question_count = len(ai_questions)
-			print(f"AI generated {ai_question_count} questions", flush=True)
-			sys.stdout.flush()
+            logger.info(
+                "Photo analysis complete: features=%d, issues=%d, questions=%d",
+                len(analysis_result.get('detectedFeatures', [])),
+                len(analysis_result.get('detectedIssues', [])),
+                len(analysis_result.get('smartQuestions', []))
+            )
 
-			# Enhance with RAG to reach exactly 15 questions
-			try:
-				rag_service = get_financing_rag_service(api_key=api_key)
-				# Retrieve relevant financing and regulation documents
-				query = f"{renovation_type} renovation German financing KfW BAFA budget cost estimation DIN standards"
-				relevant_docs = rag_service.retrieve_relevant_docs(query=query, k=6)
+            return Response(analysis_result, status=status.HTTP_200_OK)
 
-				if relevant_docs:
-					# Generate comprehensive RAG questions
-					all_rag_questions = self._generate_rag_questions(renovation_type, relevant_docs, analysis_result)
-					print(f"RAG service generated {len(all_rag_questions)} potential questions", flush=True)
-					sys.stdout.flush()
+        except Exception as e:
+            import traceback
+            logger.error("Smart photo analysis failed: %s\n%s", str(e), traceback.format_exc())
 
-					# Calculate how many RAG questions to add (target: 15 total)
-					questions_needed = max(0, 15 - ai_question_count)
+            if "429" in str(e):
+                return Response(
+                    {
+                        'error': 'API Rate Limit Exceeded',
+                        'message': 'Your Gemini API key has exceeded its quota limit.'
+                    },
+                    status=status.HTTP_429_TOO_MANY_REQUESTS
+                )
 
-					if questions_needed > 0:
-						# Get existing AI question IDs to avoid duplicates
-						existing_ids = {q.get('id', '') for q in ai_questions}
-						existing_categories = {q.get('category', '') for q in ai_questions}
+            return Response(
+                {
+                    'error': 'Failed to analyze photos',
+                    'message': str(e)
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
-						# Prioritize RAG questions that fill gaps
-						priority_categories = ['BUDGET', 'FINANCING', 'GERMAN FINANCING', 'HIDDEN COSTS', 'QUALITY', 'SCOPE']
-						selected_rag_questions = []
+    def _build_photo_analysis_prompt(self, renovation_type, planning_data=None):
+        """Build comprehensive prompt for photo analysis and question generation."""
 
-						# First pass: Add questions from priority categories not covered by AI
-						for category in priority_categories:
-							if len(selected_rag_questions) >= questions_needed:
-								break
-							for q in all_rag_questions:
-								if len(selected_rag_questions) >= questions_needed:
-									break
-								if q.get('id') not in existing_ids and category in q.get('category', ''):
-									# Check if this category is already well-covered
-									selected_rag_questions.append(q)
-									existing_ids.add(q.get('id'))
+        planning_context = ""
+        if planning_data:
+            project_plan = planning_data.get('projectPlan', {})
+            api_plan = planning_data.get('apiPlanData', {})
 
-						# Second pass: Fill remaining slots with any unused RAG questions
-						for q in all_rag_questions:
-							if len(selected_rag_questions) >= questions_needed:
-								break
-							if q.get('id') not in existing_ids:
-								selected_rag_questions.append(q)
-								existing_ids.add(q.get('id'))
-
-						# Add selected RAG questions to the result
-						analysis_result['smartQuestions'].extend(selected_rag_questions)
-						analysis_result['ragEnhanced'] = True
-						analysis_result['ragQuestionsAdded'] = len(selected_rag_questions)
-						print(f"Added {len(selected_rag_questions)} RAG-enhanced questions (total: {len(analysis_result['smartQuestions'])})", flush=True)
-						sys.stdout.flush()
-					else:
-						print(f"AI already generated sufficient questions ({ai_question_count}), RAG questions skipped", flush=True)
-						analysis_result['ragEnhanced'] = True
-						analysis_result['ragQuestionsAdded'] = 0
-				else:
-					print("No relevant documents found in RAG", flush=True)
-					analysis_result['ragEnhanced'] = False
-
-			except Exception as rag_error:
-				print(f"RAG enhancement failed: {str(rag_error)[:150]}", flush=True)
-				sys.stdout.flush()
-				analysis_result['ragEnhanced'] = False
-
-				# Fallback: If AI didn't generate enough questions and RAG failed,
-				# use fallback RAG questions without document retrieval
-				if ai_question_count < 15:
-					print("Using fallback RAG questions due to RAG service failure...", flush=True)
-					fallback_questions = self._generate_rag_questions(renovation_type, [], analysis_result)
-					questions_needed = 15 - len(analysis_result.get('smartQuestions', []))
-					if questions_needed > 0:
-						analysis_result['smartQuestions'].extend(fallback_questions[:questions_needed])
-						print(f"Added {min(len(fallback_questions), questions_needed)} fallback questions", flush=True)
-
-			# Ensure we have exactly 15 questions (trim if AI generated too many)
-			final_questions = analysis_result.get('smartQuestions', [])
-			if len(final_questions) > 15:
-				analysis_result['smartQuestions'] = final_questions[:15]
-				print(f"Trimmed to exactly 15 questions", flush=True)
-
-			print(f"Final question count: {len(analysis_result.get('smartQuestions', []))}", flush=True)
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
-
-			# Add metadata
-			analysis_result['filesAnalyzed'] = len(uploaded_files)
-			analysis_result['renovationType'] = renovation_type
-			analysis_result['uploadedImages'] = uploaded_images_base64
-
-			print("\n" + "="*80, flush=True)
-			sys.stdout.flush()
-			print("STEP 6: RETURN SMART ANALYSIS TO FRONTEND", flush=True)
-			sys.stdout.flush()
-			print("="*80, flush=True)
-			sys.stdout.flush()
-			print(f"Detected Features: {len(analysis_result.get('detectedFeatures', []))}", flush=True)
-			sys.stdout.flush()
-			print(f"Detected Issues: {len(analysis_result.get('detectedIssues', []))}", flush=True)
-			sys.stdout.flush()
-			print(f"Smart Questions Generated: {len(analysis_result.get('smartQuestions', []))}", flush=True)
-			sys.stdout.flush()
-			print("="*80 + "\n", flush=True)
-			sys.stdout.flush()
-
-			return Response(analysis_result, status=status.HTTP_200_OK)
-
-		except Exception as e:
-			import traceback
-			error_message = str(e)
-			print(f"\n[ERROR] Smart photo analysis failed: {error_message}")
-			traceback.print_exc()
-
-			if "429" in error_message:
-				return Response(
-					{
-						'error': 'API Rate Limit Exceeded',
-						'message': 'Your Gemini API key has exceeded its quota limit.'
-					},
-					status=status.HTTP_429_TOO_MANY_REQUESTS
-				)
-
-			return Response(
-				{
-					'error': 'Failed to analyze photos',
-					'message': error_message
-				},
-				status=status.HTTP_500_INTERNAL_SERVER_ERROR
-			)
-
-	def _build_photo_analysis_prompt(self, renovation_type: str, planning_data: dict = None) -> str:
-		"""Build comprehensive prompt for photo analysis and question generation
-
-		Args:
-			renovation_type: Type of renovation (bathroom, kitchen, etc.)
-			planning_data: Optional planning data from Planning module containing
-			               projectPlan and apiPlanData from the planning phase
-		"""
-
-		# INTEGRATION: Build planning context section if planning data is available
-		planning_context = ""
-		if planning_data:
-			project_plan = planning_data.get('projectPlan', {})
-			api_plan = planning_data.get('apiPlanData', {})
-
-			planning_context = f"""
+            planning_context = f"""
 ================================================================================
 IMPORTANT: PLANNING MODULE DATA AVAILABLE
 ================================================================================
@@ -1954,9 +1274,9 @@ more accurate analysis and cost-aligned questions.
 
 PROJECT DETAILS FROM PLANNING PHASE:
 - Building Type: {project_plan.get('buildingType', 'Not specified')}
-- Budget: €{project_plan.get('budget', 0):,}
+- Budget: EUR {project_plan.get('budget', 0):,}
 - Location: {project_plan.get('bundesland', 'Not specified')}, Germany
-- Building Size: {project_plan.get('buildingSize', 'Not specified')} m²
+- Building Size: {project_plan.get('buildingSize', 'Not specified')} m2
 - Renovation Goals: {', '.join(project_plan.get('goals', ['Not specified']))}
 - Target Start Date: {project_plan.get('startDate', 'Not specified')}
 - Financing Preference: {project_plan.get('financingPreference', 'Not specified')}
@@ -1968,45 +1288,38 @@ PROJECT DETAILS FROM PLANNING PHASE:
 - Surveys Required: {', '.join(project_plan.get('surveysRequired', ['Not specified']))}
 - Neighbor Impacts: {project_plan.get('neighborImpacts', 'Not specified')}
 """
-			# Add heating/insulation/windows if available
-			if project_plan.get('heatingSystem'):
-				planning_context += f"- Current Heating System: {project_plan.get('heatingSystem')}\n"
-			if project_plan.get('insulation'):
-				planning_context += f"- Current Insulation: {project_plan.get('insulation')}\n"
-			if project_plan.get('windowsType'):
-				planning_context += f"- Current Windows Type: {project_plan.get('windowsType')}\n"
+            if project_plan.get('heatingSystem'):
+                planning_context += f"- Current Heating System: {project_plan.get('heatingSystem')}\n"
+            if project_plan.get('insulation'):
+                planning_context += f"- Current Insulation: {project_plan.get('insulation')}\n"
+            if project_plan.get('windowsType'):
+                planning_context += f"- Current Windows Type: {project_plan.get('windowsType')}\n"
 
-			# Add generated plan phases if available
-			if api_plan.get('plan', {}).get('phases'):
-				phases = api_plan['plan']['phases']
-				planning_context += f"""
-GENERATED RENOVATION PLAN ({len(phases)} Phases):
-"""
-				for i, phase in enumerate(phases[:5], 1):  # Show first 5 phases
-					phase_title = phase.get('phase_title', f'Phase {i}')
-					phase_duration = phase.get('estimated_duration', 'N/A')
-					phase_cost = phase.get('cost_range', {})
-					cost_min = phase_cost.get('min', 0)
-					cost_max = phase_cost.get('max', 0)
-					planning_context += f"  {i}. {phase_title}: {phase_duration}, €{cost_min:,}-€{cost_max:,}\n"
+            if api_plan.get('plan', {}).get('phases'):
+                phases = api_plan['plan']['phases']
+                planning_context += f"\nGENERATED RENOVATION PLAN ({len(phases)} Phases):\n"
+                for i, phase in enumerate(phases[:5], 1):
+                    phase_title = phase.get('phase_title', f'Phase {i}')
+                    phase_duration = phase.get('estimated_duration', 'N/A')
+                    phase_cost = phase.get('cost_range', {})
+                    cost_min = phase_cost.get('min', 0)
+                    cost_max = phase_cost.get('max', 0)
+                    planning_context += f"  {i}. {phase_title}: {phase_duration}, EUR {cost_min:,}-EUR {cost_max:,}\n"
 
-				if len(phases) > 5:
-					planning_context += f"  ... and {len(phases) - 5} more phases\n"
+                if len(phases) > 5:
+                    planning_context += f"  ... and {len(phases) - 5} more phases\n"
 
-			# Add permits required if available
-			if api_plan.get('plan', {}).get('permits_required'):
-				permits = api_plan['plan']['permits_required']
-				planning_context += f"""
-PERMITS IDENTIFIED ({len(permits)}):
-"""
-				for permit in permits[:3]:
-					permit_name = permit.get('permit_name', 'Unknown')
-					planning_context += f"  - {permit_name}\n"
+            if api_plan.get('plan', {}).get('permits_required'):
+                permits = api_plan['plan']['permits_required']
+                planning_context += f"\nPERMITS IDENTIFIED ({len(permits)}):\n"
+                for permit in permits[:3]:
+                    permit_name = permit.get('permit_name', 'Unknown')
+                    planning_context += f"  - {permit_name}\n"
 
-			planning_context += """
+            planning_context += """
 ================================================================================
 USE THIS PLANNING DATA TO:
-1. Align your photo analysis with the stated budget (€{budget:,})
+1. Align your photo analysis with the stated budget (EUR {budget:,})
 2. Focus questions on gaps not covered by planning data
 3. Validate if photo shows conditions matching stated issues
 4. Skip questions about information already provided
@@ -2014,9 +1327,8 @@ USE THIS PLANNING DATA TO:
 ================================================================================
 """.format(budget=project_plan.get('budget', 0))
 
-		# Type-specific analysis instructions
-		type_instructions = {
-			'bathroom': """
+        type_instructions = {
+            'bathroom': """
 BATHROOM-SPECIFIC ANALYSIS:
 - Identify all visible fixtures: toilet, shower, bathtub, sink/basin, vanity, mirror
 - Check shower/tub type: walk-in, standard, corner, wet room
@@ -2026,9 +1338,9 @@ BATHROOM-SPECIFIC ANALYSIS:
 - Note ventilation: window, extractor fan, none visible
 - Assess lighting: natural light, fixture types, adequacy
 - Check accessibility: step-in shower, grab bars, floor level entry
-- Estimate room dimensions from fixtures (toilets ~40cm, doors ~80cm)
+- Estimate room dimensions from fixtures (toilets approx 40cm, doors approx 80cm)
 """,
-			'kitchen': """
+            'kitchen': """
 KITCHEN-SPECIFIC ANALYSIS:
 - Identify cabinet style: modern, traditional, outdated, damaged
 - Check countertop material: laminate, granite, wood, tile
@@ -2040,7 +1352,7 @@ KITCHEN-SPECIFIC ANALYSIS:
 - Estimate kitchen layout: galley, L-shape, U-shape, island
 - Check storage capacity and organization
 """,
-			'basement': """
+            'basement': """
 BASEMENT-SPECIFIC ANALYSIS:
 - Check for moisture/water intrusion signs: stains, efflorescence, mold
 - Assess ceiling height and headroom
@@ -2051,7 +1363,7 @@ BASEMENT-SPECIFIC ANALYSIS:
 - Check flooring: concrete, damaged, moisture issues
 - Identify insulation: visible, type, condition
 """,
-			'roofing': """
+            'roofing': """
 ROOFING-SPECIFIC ANALYSIS:
 - Identify roofing material: tiles, shingles, metal, flat roof
 - Check for visible damage: missing tiles, sagging, moss/algae
@@ -2062,9 +1374,9 @@ ROOFING-SPECIFIC ANALYSIS:
 - Estimate roof pitch/angle
 - Check flashing around penetrations
 """
-		}
+        }
 
-		specific_instructions = type_instructions.get(renovation_type, """
+        specific_instructions = type_instructions.get(renovation_type, """
 GENERAL RENOVATION ANALYSIS:
 - Identify the room type and current function
 - Assess overall condition: good, fair, poor, dilapidated
@@ -2076,7 +1388,7 @@ GENERAL RENOVATION ANALYSIS:
 - Note any visible structural concerns
 """)
 
-		prompt = f"""You are an expert German renovation consultant with 20+ years of experience. Analyze these photos of a {renovation_type} space that needs renovation.
+        prompt = f"""You are an expert German renovation consultant with 20+ years of experience. Analyze these photos of a {renovation_type} space that needs renovation.
 {planning_context}
 {specific_instructions}
 
@@ -2136,7 +1448,7 @@ CRITICAL ANALYSIS TASKS:
    Each question MUST:
    - Directly impact cost estimation accuracy
    - Help determine financing options eligibility
-   - Be specific to what you detected (or couldn't detect) in the photos
+   - Be specific to what you detected (or could not detect) in the photos
    - Include cost impact indicators for each option
 
 RESPOND IN THIS EXACT JSON FORMAT:
@@ -2172,7 +1484,7 @@ RESPOND IN THIS EXACT JSON FORMAT:
       "issue": "Issue description (e.g., Visible mold on ceiling)",
       "severity": "critical|major|minor|cosmetic",
       "location": "Where in the space",
-      "estimatedRepairCost": "€500-1000",
+      "estimatedRepairCost": "EUR 500-1000",
       "mustAddress": true|false,
       "germanRegulationRelevant": true|false
     }}
@@ -2218,396 +1530,379 @@ CRITICAL RULES:
 9. Every question must have options with costImpact: "low", "medium", "high", or "savings" (for financing options)
 10. Questions should help user understand: total budget needed, financing eligibility, cost-saving opportunities"""
 
-		return prompt
+        return prompt
 
-	def _parse_analysis_response(self, response_text: str) -> dict:
-		"""Parse the AI response and extract JSON"""
-		import json
+    def _parse_analysis_response(self, response_text):
+        """Parse the AI response and extract JSON."""
+        response_text = response_text.replace('```json', '').replace('```', '').strip()
 
-		# Clean the response
-		response_text = response_text.replace('```json', '').replace('```', '').strip()
+        start = response_text.find('{')
+        end = response_text.rfind('}') + 1
 
-		# Find JSON boundaries
-		start = response_text.find('{')
-		end = response_text.rfind('}') + 1
+        if start != -1 and end > start:
+            json_str = response_text[start:end]
+            try:
+                return json.loads(json_str)
+            except json.JSONDecodeError as e:
+                logger.warning("JSON parse error: %s", e)
+                return self._generate_fallback_analysis()
 
-		if start != -1 and end > start:
-			json_str = response_text[start:end]
-			try:
-				return json.loads(json_str)
-			except json.JSONDecodeError as e:
-				print(f"JSON parse error: {e}")
-				# Return a fallback structure
-				return self._generate_fallback_analysis()
+        return self._generate_fallback_analysis()
 
-		return self._generate_fallback_analysis()
+    def _generate_fallback_analysis(self):
+        """Generate fallback analysis if AI parsing fails."""
+        return {
+            "photoAnalysis": {
+                "overallCondition": "fair",
+                "conditionScore": 5,
+                "estimatedAge": "2000s",
+                "currentStyle": "mixed",
+                "estimatedSize": {"sqm": 8, "confidence": "low"},
+                "qualityLevel": "standard",
+                "summary": "Unable to fully analyze photos. Please answer the following questions for accurate estimation.",
+                "keyObservations": ["Photo analysis requires additional information"]
+            },
+            "detectedFeatures": [],
+            "detectedIssues": [],
+            "smartQuestions": [
+                {
+                    "id": "fallback_q1",
+                    "category": "PROPERTY DETAILS",
+                    "question": "What is the approximate size of the space in square meters?",
+                    "reason": "Size is crucial for accurate cost estimation",
+                    "type": "range_slider",
+                    "required": True,
+                    "min": 3,
+                    "max": 30,
+                    "step": 1,
+                    "unit": "m2",
+                    "defaultValue": 8,
+                    "expertHint": "Measure length x width if unsure"
+                },
+                {
+                    "id": "fallback_q2",
+                    "category": "CONDITION",
+                    "question": "How would you describe the current condition?",
+                    "reason": "Condition affects scope of work needed",
+                    "type": "single_choice",
+                    "required": True,
+                    "options": [
+                        {"value": "good", "label": "Good", "description": "Minor updates needed", "costImpact": "low"},
+                        {"value": "fair", "label": "Fair", "description": "Moderate renovation needed", "costImpact": "medium"},
+                        {"value": "poor", "label": "Poor", "description": "Major renovation required", "costImpact": "high"},
+                        {"value": "dilapidated", "label": "Dilapidated", "description": "Complete gut renovation", "costImpact": "high"}
+                    ],
+                    "expertHint": "Consider age of fixtures, visible damage, and functionality"
+                },
+                {
+                    "id": "fallback_q3",
+                    "category": "QUALITY",
+                    "question": "What quality level are you targeting?",
+                    "reason": "Quality preference significantly impacts material costs",
+                    "type": "single_choice",
+                    "required": True,
+                    "options": [
+                        {"value": "budget", "label": "Budget-Friendly", "description": "Functional basics", "costImpact": "low"},
+                        {"value": "standard", "label": "Standard Quality", "description": "Good quality, trusted brands", "costImpact": "medium"},
+                        {"value": "premium", "label": "Premium Quality", "description": "High-end German brands", "costImpact": "high"},
+                        {"value": "luxury", "label": "Luxury", "description": "Designer fixtures, custom work", "costImpact": "high"}
+                    ],
+                    "expertHint": "Premium German brands like Villeroy & Boch, Duravit, Hansgrohe offer excellent durability"
+                }
+            ],
+            "analysisConfidence": {
+                "overall": "low",
+                "dimensionsConfidence": "low",
+                "conditionConfidence": "low",
+                "issuesConfidence": "low"
+            },
+            "preliminaryEstimate": {
+                "rangeMin": 15000,
+                "rangeMax": 35000,
+                "currency": "EUR",
+                "confidence": "very preliminary - needs more information",
+                "keyFactors": ["Photo analysis incomplete", "User input required"]
+            }
+        }
 
-	def _generate_fallback_analysis(self) -> dict:
-		"""Generate fallback analysis if AI parsing fails"""
-		return {
-			"photoAnalysis": {
-				"overallCondition": "fair",
-				"conditionScore": 5,
-				"estimatedAge": "2000s",
-				"currentStyle": "mixed",
-				"estimatedSize": {"sqm": 8, "confidence": "low"},
-				"qualityLevel": "standard",
-				"summary": "Unable to fully analyze photos. Please answer the following questions for accurate estimation.",
-				"keyObservations": ["Photo analysis requires additional information"]
-			},
-			"detectedFeatures": [],
-			"detectedIssues": [],
-			"smartQuestions": [
-				{
-					"id": "fallback_q1",
-					"category": "PROPERTY DETAILS",
-					"question": "What is the approximate size of the space in square meters?",
-					"reason": "Size is crucial for accurate cost estimation",
-					"type": "range_slider",
-					"required": True,
-					"min": 3,
-					"max": 30,
-					"step": 1,
-					"unit": "m²",
-					"defaultValue": 8,
-					"expertHint": "Measure length × width if unsure"
-				},
-				{
-					"id": "fallback_q2",
-					"category": "CONDITION",
-					"question": "How would you describe the current condition?",
-					"reason": "Condition affects scope of work needed",
-					"type": "single_choice",
-					"required": True,
-					"options": [
-						{"value": "good", "label": "Good", "description": "Minor updates needed", "costImpact": "low"},
-						{"value": "fair", "label": "Fair", "description": "Moderate renovation needed", "costImpact": "medium"},
-						{"value": "poor", "label": "Poor", "description": "Major renovation required", "costImpact": "high"},
-						{"value": "dilapidated", "label": "Dilapidated", "description": "Complete gut renovation", "costImpact": "high"}
-					],
-					"expertHint": "Consider age of fixtures, visible damage, and functionality"
-				},
-				{
-					"id": "fallback_q3",
-					"category": "QUALITY",
-					"question": "What quality level are you targeting?",
-					"reason": "Quality preference significantly impacts material costs",
-					"type": "single_choice",
-					"required": True,
-					"options": [
-						{"value": "budget", "label": "Budget-Friendly", "description": "Functional basics", "costImpact": "low"},
-						{"value": "standard", "label": "Standard Quality", "description": "Good quality, trusted brands", "costImpact": "medium"},
-						{"value": "premium", "label": "Premium Quality", "description": "High-end German brands", "costImpact": "high"},
-						{"value": "luxury", "label": "Luxury", "description": "Designer fixtures, custom work", "costImpact": "high"}
-					],
-					"expertHint": "Premium German brands like Villeroy & Boch, Duravit, Hansgrohe offer excellent durability"
-				}
-			],
-			"analysisConfidence": {
-				"overall": "low",
-				"dimensionsConfidence": "low",
-				"conditionConfidence": "low",
-				"issuesConfidence": "low"
-			},
-			"preliminaryEstimate": {
-				"rangeMin": 15000,
-				"rangeMax": 35000,
-				"currency": "EUR",
-				"confidence": "very preliminary - needs more information",
-				"keyFactors": ["Photo analysis incomplete", "User input required"]
-			}
-		}
+    def _generate_rag_questions(self, renovation_type, relevant_docs, analysis_result):
+        """
+        Generate comprehensive RAG-enhanced questions for financing budget understanding.
+        Uses retrieved knowledge base documents to create highly relevant questions.
+        """
+        rag_questions = []
 
-	def _generate_rag_questions(self, renovation_type: str, relevant_docs: list, analysis_result: dict) -> list:
-		"""
-		Generate comprehensive RAG-enhanced questions for financing budget understanding.
-		Uses retrieved knowledge base documents to create highly relevant questions.
-		"""
-		rag_questions = []
+        detected_features = [
+            f.get('feature', '').lower()
+            for f in analysis_result.get('detectedFeatures', [])
+        ]
 
-		# Extract detected features and issues for context
-		detected_features = [f.get('feature', '').lower() for f in analysis_result.get('detectedFeatures', [])]
-		detected_issues = [i.get('issue', '').lower() for i in analysis_result.get('detectedIssues', [])]
-		condition_score = analysis_result.get('photoAnalysis', {}).get('conditionScore', 5)
+        # Budget Range Question
+        rag_questions.append({
+            "id": "rag_budget_range",
+            "category": "BUDGET",
+            "question": "What is your overall budget range for this renovation?",
+            "reason": "Knowing your budget helps us recommend appropriate materials, finishes, and financing options",
+            "type": "single_choice",
+            "required": True,
+            "options": [
+                {"value": "under_10k", "label": "Under EUR 10,000", "description": "Basic refresh - cosmetic changes only", "costImpact": "low"},
+                {"value": "10k_20k", "label": "EUR 10,000 - 20,000", "description": "Moderate renovation - some fixture replacement", "costImpact": "medium"},
+                {"value": "20k_35k", "label": "EUR 20,000 - 35,000", "description": "Comprehensive renovation - most elements replaced", "costImpact": "medium"},
+                {"value": "35k_50k", "label": "EUR 35,000 - 50,000", "description": "Premium renovation - high-quality throughout", "costImpact": "high"},
+                {"value": "over_50k", "label": "Over EUR 50,000", "description": "Luxury renovation - designer fixtures, custom work", "costImpact": "high"}
+            ],
+            "expertHint": "German bathroom renovations average EUR 800-1,200/m2 for standard quality, EUR 1,500-2,500/m2 for premium"
+        })
 
-		# ===== BUDGET & FINANCIAL QUESTIONS =====
+        # Budget Flexibility Question
+        rag_questions.append({
+            "id": "rag_budget_flexibility",
+            "category": "BUDGET",
+            "question": "How flexible is your budget if unexpected costs arise?",
+            "reason": "Renovation projects often encounter unforeseen issues. Understanding flexibility helps plan contingencies",
+            "type": "single_choice",
+            "required": True,
+            "options": [
+                {"value": "fixed", "label": "Fixed - Cannot exceed", "description": "Hard limit, must work within budget", "costImpact": "low"},
+                {"value": "slight_flex", "label": "Slightly flexible (+10%)", "description": "Small buffer for essentials only", "costImpact": "medium"},
+                {"value": "moderate_flex", "label": "Moderately flexible (+20%)", "description": "Room for quality upgrades or issues", "costImpact": "medium"},
+                {"value": "very_flex", "label": "Very flexible (+30% or more)", "description": "Open to recommendations and upgrades", "costImpact": "high"}
+            ],
+            "expertHint": "We recommend 15-20% contingency for renovations. Older buildings may need 25-30%"
+        })
 
-		# Question 1: Overall Budget Range
-		rag_questions.append({
-			"id": "rag_budget_range",
-			"category": "BUDGET",
-			"question": "What is your overall budget range for this renovation?",
-			"reason": "Knowing your budget helps us recommend appropriate materials, finishes, and financing options",
-			"type": "single_choice",
-			"required": True,
-			"options": [
-				{"value": "under_10k", "label": "Under €10,000", "description": "Basic refresh - cosmetic changes only", "costImpact": "low"},
-				{"value": "10k_20k", "label": "€10,000 - €20,000", "description": "Moderate renovation - some fixture replacement", "costImpact": "medium"},
-				{"value": "20k_35k", "label": "€20,000 - €35,000", "description": "Comprehensive renovation - most elements replaced", "costImpact": "medium"},
-				{"value": "35k_50k", "label": "€35,000 - €50,000", "description": "Premium renovation - high-quality throughout", "costImpact": "high"},
-				{"value": "over_50k", "label": "Over €50,000", "description": "Luxury renovation - designer fixtures, custom work", "costImpact": "high"}
-			],
-			"expertHint": "German bathroom renovations average €800-1,200/m² for standard quality, €1,500-2,500/m² for premium"
-		})
+        # Financing Method Question
+        rag_questions.append({
+            "id": "rag_financing_method",
+            "category": "FINANCING",
+            "question": "How do you plan to finance this renovation?",
+            "reason": "Different financing methods affect total cost and may qualify you for government programs",
+            "type": "single_choice",
+            "required": True,
+            "options": [
+                {"value": "cash", "label": "Cash/Savings", "description": "Pay upfront from savings", "costImpact": "none"},
+                {"value": "bank_loan", "label": "Bank Renovation Loan", "description": "Standard bank financing (3-6% interest)", "costImpact": "medium"},
+                {"value": "kfw_loan", "label": "KfW Government Loan", "description": "Low-interest government loan (as low as 0.01%)", "costImpact": "savings"},
+                {"value": "mortgage", "label": "Mortgage Extension", "description": "Add to existing mortgage", "costImpact": "low"},
+                {"value": "unsure", "label": "Not sure yet", "description": "Need guidance on best options", "costImpact": "none"}
+            ],
+            "expertHint": "KfW loans can save EUR 5,000-15,000 in interest compared to standard bank loans"
+        })
 
-		# Question 2: Budget Flexibility
-		rag_questions.append({
-			"id": "rag_budget_flexibility",
-			"category": "BUDGET",
-			"question": "How flexible is your budget if unexpected costs arise?",
-			"reason": "Renovation projects often encounter unforeseen issues. Understanding flexibility helps plan contingencies",
-			"type": "single_choice",
-			"required": True,
-			"options": [
-				{"value": "fixed", "label": "Fixed - Cannot exceed", "description": "Hard limit, must work within budget", "costImpact": "low"},
-				{"value": "slight_flex", "label": "Slightly flexible (+10%)", "description": "Small buffer for essentials only", "costImpact": "medium"},
-				{"value": "moderate_flex", "label": "Moderately flexible (+20%)", "description": "Room for quality upgrades or issues", "costImpact": "medium"},
-				{"value": "very_flex", "label": "Very flexible (+30% or more)", "description": "Open to recommendations and upgrades", "costImpact": "high"}
-			],
-			"expertHint": "We recommend 15-20% contingency for renovations. Older buildings may need 25-30%"
-		})
+        # KfW Programs Question
+        rag_questions.append({
+            "id": "rag_kfw_programs",
+            "category": "GERMAN FINANCING",
+            "question": "Which German government financing programs interest you?",
+            "reason": "KfW and BAFA programs can provide grants or low-interest loans, reducing your total costs significantly",
+            "type": "multi_select",
+            "required": False,
+            "options": [
+                {"value": "kfw_159", "label": "KfW 159 - Accessibility (up to EUR 50,000)", "description": "For barrier-free modifications: grab bars, walk-in shower, wider doors", "costImpact": "savings"},
+                {"value": "kfw_261", "label": "KfW 261 - Energy Efficient Building", "description": "For energy-saving renovations with up to 50% subsidy", "costImpact": "savings"},
+                {"value": "kfw_262", "label": "KfW 262 - Individual Measures", "description": "For single energy efficiency measures (insulation, windows)", "costImpact": "savings"},
+                {"value": "bafa", "label": "BAFA Heating Grants (up to 40%)", "description": "For heat pumps, solar thermal, biomass heating", "costImpact": "savings"},
+                {"value": "state_programs", "label": "State/Regional Programs", "description": "Additional programs from your Bundesland", "costImpact": "savings"},
+                {"value": "none", "label": "Not interested in government programs", "description": "Standard financing only", "costImpact": "none"}
+            ],
+            "expertHint": "Combining KfW and BAFA can reduce renovation costs by 30-50%. Must apply BEFORE starting work!"
+        })
 
-		# Question 3: Financing Method Preference
-		rag_questions.append({
-			"id": "rag_financing_method",
-			"category": "FINANCING",
-			"question": "How do you plan to finance this renovation?",
-			"reason": "Different financing methods affect total cost and may qualify you for government programs",
-			"type": "single_choice",
-			"required": True,
-			"options": [
-				{"value": "cash", "label": "Cash/Savings", "description": "Pay upfront from savings", "costImpact": "none"},
-				{"value": "bank_loan", "label": "Bank Renovation Loan", "description": "Standard bank financing (3-6% interest)", "costImpact": "medium"},
-				{"value": "kfw_loan", "label": "KfW Government Loan", "description": "Low-interest government loan (as low as 0.01%)", "costImpact": "savings"},
-				{"value": "mortgage", "label": "Mortgage Extension", "description": "Add to existing mortgage", "costImpact": "low"},
-				{"value": "unsure", "label": "Not sure yet", "description": "Need guidance on best options", "costImpact": "none"}
-			],
-			"expertHint": "KfW loans can save €5,000-15,000 in interest compared to standard bank loans"
-		})
+        # Accessibility Question
+        if not any('grab' in f or 'accessible' in f or 'barrier' in f for f in detected_features):
+            rag_questions.append({
+                "id": "rag_accessibility",
+                "category": "ACCESSIBILITY (KfW 159)",
+                "question": "Do you need accessibility features? (Qualifies for KfW 159 financing)",
+                "reason": "Adding DIN 18040-compliant accessibility features qualifies for KfW 159 program with up to EUR 50,000 loan at preferential rates",
+                "type": "multi_select",
+                "required": False,
+                "options": [
+                    {"value": "grab_bars", "label": "Grab Bars & Support Rails", "description": "Near toilet, shower, bathtub - adds EUR 200-500", "costImpact": "low"},
+                    {"value": "walk_in_shower", "label": "Floor-Level Walk-in Shower", "description": "No step entry (DIN compliant) - adds EUR 1,500-3,000", "costImpact": "medium"},
+                    {"value": "raised_toilet", "label": "Raised/Comfort Height Toilet", "description": "46cm seat height - adds EUR 300-600", "costImpact": "low"},
+                    {"value": "wide_door", "label": "Wider Door (80cm+ clear width)", "description": "Wheelchair accessible - adds EUR 500-1,200", "costImpact": "medium"},
+                    {"value": "anti_slip", "label": "Anti-Slip Flooring", "description": "R10-R11 rated floor tiles - adds EUR 20-40/m2", "costImpact": "low"},
+                    {"value": "none", "label": "No accessibility requirements", "description": "Standard fixtures only", "costImpact": "none"}
+                ],
+                "expertHint": "Even minor accessibility additions can qualify for KfW 159. Consider future needs - average stay in home is 20+ years"
+            })
 
-		# ===== GERMAN FINANCING PROGRAMS =====
+        # Energy Efficiency Question
+        rag_questions.append({
+            "id": "rag_energy_efficiency",
+            "category": "ENERGY EFFICIENCY (KfW 261/262)",
+            "question": "What energy efficiency improvements would you consider?",
+            "reason": "Energy-efficient upgrades can qualify for KfW 261/262 programs with up to 50% subsidy and reduce ongoing utility costs",
+            "type": "multi_select",
+            "required": False,
+            "options": [
+                {"value": "led_lighting", "label": "LED Lighting Throughout", "description": "Reduces energy by 80% - adds EUR 200-500", "costImpact": "low"},
+                {"value": "efficient_ventilation", "label": "Energy-Efficient Ventilation", "description": "Heat recovery ventilation - adds EUR 800-2,000", "costImpact": "medium"},
+                {"value": "water_saving", "label": "Water-Saving Fixtures", "description": "Low-flow toilets, aerated faucets - adds EUR 300-800", "costImpact": "low"},
+                {"value": "underfloor_heating", "label": "Efficient Underfloor Heating", "description": "Electric or water-based - adds EUR 50-100/m2", "costImpact": "medium"},
+                {"value": "insulation", "label": "Wall/Ceiling Insulation", "description": "If walls are opened anyway - adds EUR 40-80/m2", "costImpact": "medium"},
+                {"value": "none", "label": "No energy efficiency focus", "description": "Standard fixtures", "costImpact": "none"}
+            ],
+            "expertHint": "Water-saving fixtures pay for themselves in 2-3 years. German water costs approx EUR 5/m3 including wastewater"
+        })
 
-		# Question 4: KfW Programs Interest
-		rag_questions.append({
-			"id": "rag_kfw_programs",
-			"category": "GERMAN FINANCING",
-			"question": "Which German government financing programs interest you?",
-			"reason": "KfW and BAFA programs can provide grants or low-interest loans, reducing your total costs significantly",
-			"type": "multi_select",
-			"required": False,
-			"options": [
-				{"value": "kfw_159", "label": "KfW 159 - Accessibility (up to €50,000)", "description": "For barrier-free modifications: grab bars, walk-in shower, wider doors", "costImpact": "savings"},
-				{"value": "kfw_261", "label": "KfW 261 - Energy Efficient Building", "description": "For energy-saving renovations with up to 50% subsidy", "costImpact": "savings"},
-				{"value": "kfw_262", "label": "KfW 262 - Individual Measures", "description": "For single energy efficiency measures (insulation, windows)", "costImpact": "savings"},
-				{"value": "bafa", "label": "BAFA Heating Grants (up to 40%)", "description": "For heat pumps, solar thermal, biomass heating", "costImpact": "savings"},
-				{"value": "state_programs", "label": "State/Regional Programs", "description": "Additional programs from your Bundesland", "costImpact": "savings"},
-				{"value": "none", "label": "Not interested in government programs", "description": "Standard financing only", "costImpact": "none"}
-			],
-			"expertHint": "Combining KfW and BAFA can reduce renovation costs by 30-50%. Must apply BEFORE starting work!"
-		})
+        # Scope Question
+        rag_questions.append({
+            "id": "rag_scope",
+            "category": "SCOPE",
+            "question": "What is the scope of your renovation?",
+            "reason": "Understanding scope helps estimate labor costs, which are 40-60% of total renovation cost in Germany",
+            "type": "single_choice",
+            "required": True,
+            "options": [
+                {"value": "cosmetic", "label": "Cosmetic Refresh", "description": "Paint, fixtures, accessories - keep layout", "costImpact": "low"},
+                {"value": "partial", "label": "Partial Renovation", "description": "Replace some fixtures, keep plumbing locations", "costImpact": "medium"},
+                {"value": "complete", "label": "Complete Renovation", "description": "Replace everything, same layout", "costImpact": "high"},
+                {"value": "gut_reno", "label": "Gut Renovation", "description": "Strip to studs, new layout possible", "costImpact": "high"}
+            ],
+            "expertHint": "Moving plumbing adds EUR 1,500-4,000. Keeping existing drain locations saves significantly"
+        })
 
-		# Question 5: Accessibility Requirements (for KfW 159 eligibility)
-		if not any('grab' in f or 'accessible' in f or 'barrier' in f for f in detected_features):
-			rag_questions.append({
-				"id": "rag_accessibility",
-				"category": "ACCESSIBILITY (KfW 159)",
-				"question": "Do you need accessibility features? (Qualifies for KfW 159 financing)",
-				"reason": "Adding DIN 18040-compliant accessibility features qualifies for KfW 159 program with up to €50,000 loan at preferential rates",
-				"type": "multi_select",
-				"required": False,
-				"options": [
-					{"value": "grab_bars", "label": "Grab Bars & Support Rails", "description": "Near toilet, shower, bathtub - adds €200-500", "costImpact": "low"},
-					{"value": "walk_in_shower", "label": "Floor-Level Walk-in Shower", "description": "No step entry (DIN compliant) - adds €1,500-3,000", "costImpact": "medium"},
-					{"value": "raised_toilet", "label": "Raised/Comfort Height Toilet", "description": "46cm seat height - adds €300-600", "costImpact": "low"},
-					{"value": "wide_door", "label": "Wider Door (≥80cm clear width)", "description": "Wheelchair accessible - adds €500-1,200", "costImpact": "medium"},
-					{"value": "anti_slip", "label": "Anti-Slip Flooring", "description": "R10-R11 rated floor tiles - adds €20-40/m²", "costImpact": "low"},
-					{"value": "none", "label": "No accessibility requirements", "description": "Standard fixtures only", "costImpact": "none"}
-				],
-				"expertHint": "Even minor accessibility additions can qualify for KfW 159. Consider future needs - average stay in home is 20+ years"
-			})
+        # Timeline Question
+        rag_questions.append({
+            "id": "rag_timeline",
+            "category": "TIMELINE",
+            "question": "What is your timeline for completing this renovation?",
+            "reason": "Rush jobs cost 15-30% more. Flexible timelines allow better contractor pricing and material sourcing",
+            "type": "single_choice",
+            "required": True,
+            "options": [
+                {"value": "urgent", "label": "Urgent (within 1 month)", "description": "Need it done quickly - premium pricing", "costImpact": "high"},
+                {"value": "soon", "label": "Soon (1-3 months)", "description": "Standard scheduling", "costImpact": "medium"},
+                {"value": "flexible", "label": "Flexible (3-6 months)", "description": "Can wait for better pricing/availability", "costImpact": "low"},
+                {"value": "planning", "label": "Planning ahead (6+ months)", "description": "Maximum flexibility for best deals", "costImpact": "low"}
+            ],
+            "expertHint": "German contractors are busiest March-October. Winter renovations can be 10-20% cheaper"
+        })
 
-		# Question 6: Energy Efficiency Goals
-		rag_questions.append({
-			"id": "rag_energy_efficiency",
-			"category": "ENERGY EFFICIENCY (KfW 261/262)",
-			"question": "What energy efficiency improvements would you consider?",
-			"reason": "Energy-efficient upgrades can qualify for KfW 261/262 programs with up to 50% subsidy and reduce ongoing utility costs",
-			"type": "multi_select",
-			"required": False,
-			"options": [
-				{"value": "led_lighting", "label": "LED Lighting Throughout", "description": "Reduces energy by 80% - adds €200-500", "costImpact": "low"},
-				{"value": "efficient_ventilation", "label": "Energy-Efficient Ventilation", "description": "Heat recovery ventilation - adds €800-2,000", "costImpact": "medium"},
-				{"value": "water_saving", "label": "Water-Saving Fixtures", "description": "Low-flow toilets, aerated faucets - adds €300-800", "costImpact": "low"},
-				{"value": "underfloor_heating", "label": "Efficient Underfloor Heating", "description": "Electric or water-based - adds €50-100/m²", "costImpact": "medium"},
-				{"value": "insulation", "label": "Wall/Ceiling Insulation", "description": "If walls are opened anyway - adds €40-80/m²", "costImpact": "medium"},
-				{"value": "none", "label": "No energy efficiency focus", "description": "Standard fixtures", "costImpact": "none"}
-			],
-			"expertHint": "Water-saving fixtures pay for themselves in 2-3 years. German water costs ~€5/m³ including wastewater"
-		})
+        # Quality Tier Question
+        rag_questions.append({
+            "id": "rag_quality_tier",
+            "category": "QUALITY",
+            "question": "What quality level do you prefer for fixtures and materials?",
+            "reason": "Quality tier is the biggest factor in material costs, ranging from EUR 3,000 to EUR 25,000+ for fixtures alone",
+            "type": "single_choice",
+            "required": True,
+            "options": [
+                {"value": "budget", "label": "Budget-Friendly", "description": "Functional basics - Bauhaus, OBI brands", "costImpact": "low"},
+                {"value": "standard", "label": "Standard Quality", "description": "Good brands - Ideal Standard, Grohe", "costImpact": "medium"},
+                {"value": "premium", "label": "Premium Quality", "description": "German premium - Duravit, Hansgrohe, Villeroy & Boch", "costImpact": "high"},
+                {"value": "luxury", "label": "Luxury/Designer", "description": "Designer brands - Dornbracht, Kaldewei, custom work", "costImpact": "high"}
+            ],
+            "expertHint": "Premium German brands offer 10-25 year warranties vs 2-5 years for budget options"
+        })
 
-		# ===== SCOPE & PRIORITY QUESTIONS =====
+        # Materials Question
+        rag_questions.append({
+            "id": "rag_materials",
+            "category": "MATERIALS",
+            "question": "Do you have specific material preferences?",
+            "reason": "Material choices can double or triple costs. Natural stone costs 3-5x ceramic tiles",
+            "type": "multi_select",
+            "required": False,
+            "options": [
+                {"value": "ceramic_tiles", "label": "Ceramic/Porcelain Tiles", "description": "EUR 20-80/m2 - most common choice", "costImpact": "low"},
+                {"value": "natural_stone", "label": "Natural Stone (Marble, Granite)", "description": "EUR 80-300/m2 - luxury option", "costImpact": "high"},
+                {"value": "large_format", "label": "Large Format Tiles (60x60+)", "description": "EUR 40-120/m2 - modern look, more waste", "costImpact": "medium"},
+                {"value": "microcement", "label": "Microcement/Concrete Look", "description": "EUR 60-150/m2 - seamless, modern", "costImpact": "medium"},
+                {"value": "wood_look", "label": "Wood-Look Tiles", "description": "EUR 30-80/m2 - warm appearance", "costImpact": "medium"},
+                {"value": "no_preference", "label": "No specific preference", "description": "Open to recommendations", "costImpact": "none"}
+            ],
+            "expertHint": "Large format tiles require perfectly level substrate - add EUR 20-40/m2 for floor preparation"
+        })
 
-		# Question 7: Renovation Scope
-		rag_questions.append({
-			"id": "rag_scope",
-			"category": "SCOPE",
-			"question": "What is the scope of your renovation?",
-			"reason": "Understanding scope helps estimate labor costs, which are 40-60% of total renovation cost in Germany",
-			"type": "single_choice",
-			"required": True,
-			"options": [
-				{"value": "cosmetic", "label": "Cosmetic Refresh", "description": "Paint, fixtures, accessories - keep layout", "costImpact": "low"},
-				{"value": "partial", "label": "Partial Renovation", "description": "Replace some fixtures, keep plumbing locations", "costImpact": "medium"},
-				{"value": "complete", "label": "Complete Renovation", "description": "Replace everything, same layout", "costImpact": "high"},
-				{"value": "gut_reno", "label": "Gut Renovation", "description": "Strip to studs, new layout possible", "costImpact": "high"}
-			],
-			"expertHint": "Moving plumbing adds €1,500-4,000. Keeping existing drain locations saves significantly"
-		})
+        # Plumbing Condition Question
+        rag_questions.append({
+            "id": "rag_plumbing_condition",
+            "category": "HIDDEN COSTS",
+            "question": "What do you know about your plumbing system?",
+            "reason": "Hidden plumbing issues are the #1 cause of budget overruns. Old pipes may need replacement",
+            "type": "single_choice",
+            "required": True,
+            "options": [
+                {"value": "modern", "label": "Modern (installed last 20 years)", "description": "Likely copper or plastic - minimal risk", "costImpact": "low"},
+                {"value": "older", "label": "Older (20-40 years)", "description": "May need inspection - moderate risk", "costImpact": "medium"},
+                {"value": "very_old", "label": "Very old (40+ years or lead pipes)", "description": "Likely needs replacement - add EUR 3,000-8,000", "costImpact": "high"},
+                {"value": "unknown", "label": "Don't know", "description": "Recommend inspection before quote", "costImpact": "medium"}
+            ],
+            "expertHint": "Lead pipes (pre-1970s) must be replaced. Galvanized steel (1960s-80s) often corroded inside"
+        })
 
-		# Question 8: Timeline Urgency
-		rag_questions.append({
-			"id": "rag_timeline",
-			"category": "TIMELINE",
-			"question": "What is your timeline for completing this renovation?",
-			"reason": "Rush jobs cost 15-30% more. Flexible timelines allow better contractor pricing and material sourcing",
-			"type": "single_choice",
-			"required": True,
-			"options": [
-				{"value": "urgent", "label": "Urgent (within 1 month)", "description": "Need it done quickly - premium pricing", "costImpact": "high"},
-				{"value": "soon", "label": "Soon (1-3 months)", "description": "Standard scheduling", "costImpact": "medium"},
-				{"value": "flexible", "label": "Flexible (3-6 months)", "description": "Can wait for better pricing/availability", "costImpact": "low"},
-				{"value": "planning", "label": "Planning ahead (6+ months)", "description": "Maximum flexibility for best deals", "costImpact": "low"}
-			],
-			"expertHint": "German contractors are busiest March-October. Winter renovations can be 10-20% cheaper"
-		})
+        # Electrical Condition Question
+        rag_questions.append({
+            "id": "rag_electrical_condition",
+            "category": "HIDDEN COSTS",
+            "question": "What is the age of your electrical system?",
+            "reason": "German bathroom regulations require specific circuits. Old wiring may need upgrading for safety",
+            "type": "single_choice",
+            "required": True,
+            "options": [
+                {"value": "modern", "label": "Modern (has RCD/FI protection)", "description": "Meets current standards", "costImpact": "low"},
+                {"value": "older", "label": "Older but functional", "description": "May need additional circuits", "costImpact": "medium"},
+                {"value": "very_old", "label": "Pre-1990 wiring", "description": "Likely needs upgrade - add EUR 1,500-3,500", "costImpact": "high"},
+                {"value": "unknown", "label": "Not sure", "description": "Electrician inspection recommended", "costImpact": "medium"}
+            ],
+            "expertHint": "German bathrooms need dedicated circuits with RCD (30mA). Underfloor heating requires separate circuit"
+        })
 
-		# ===== QUALITY & MATERIALS QUESTIONS =====
+        # Known Issues Question
+        rag_questions.append({
+            "id": "rag_known_issues",
+            "category": "HIDDEN COSTS",
+            "question": "Are there any known issues not visible in the photos?",
+            "reason": "Disclosing known issues helps provide accurate estimates and avoid surprise costs",
+            "type": "multi_select",
+            "required": False,
+            "options": [
+                {"value": "water_damage", "label": "Previous Water Damage", "description": "May need substrate repair - EUR 500-3,000", "costImpact": "high"},
+                {"value": "mold", "label": "Mold or Mildew Issues", "description": "Requires professional remediation - EUR 800-2,500", "costImpact": "high"},
+                {"value": "drainage", "label": "Slow Drainage Problems", "description": "May need pipe work - EUR 300-1,500", "costImpact": "medium"},
+                {"value": "ventilation", "label": "Ventilation/Humidity Issues", "description": "May need exhaust fan upgrade - EUR 400-1,200", "costImpact": "medium"},
+                {"value": "structural", "label": "Floor/Wall Structural Issues", "description": "Needs assessment - EUR 1,000-5,000+", "costImpact": "high"},
+                {"value": "none", "label": "No known issues", "description": "Space appears problem-free", "costImpact": "none"}
+            ],
+            "expertHint": "Being upfront about issues saves money. Hidden problems discovered during work cause delays and premium charges"
+        })
 
-		# Question 9: Quality Tier Preference
-		rag_questions.append({
-			"id": "rag_quality_tier",
-			"category": "QUALITY",
-			"question": "What quality level do you prefer for fixtures and materials?",
-			"reason": "Quality tier is the biggest factor in material costs, ranging from €3,000 to €25,000+ for fixtures alone",
-			"type": "single_choice",
-			"required": True,
-			"options": [
-				{"value": "budget", "label": "Budget-Friendly", "description": "Functional basics - Bauhaus, OBI brands", "costImpact": "low"},
-				{"value": "standard", "label": "Standard Quality", "description": "Good brands - Ideal Standard, Grohe", "costImpact": "medium"},
-				{"value": "premium", "label": "Premium Quality", "description": "German premium - Duravit, Hansgrohe, Villeroy & Boch", "costImpact": "high"},
-				{"value": "luxury", "label": "Luxury/Designer", "description": "Designer brands - Dornbracht, Kaldewei, custom work", "costImpact": "high"}
-			],
-			"expertHint": "Premium German brands offer 10-25 year warranties vs 2-5 years for budget options"
-		})
+        # Property Type Question
+        rag_questions.append({
+            "id": "rag_property_type",
+            "category": "LOGISTICS",
+            "question": "What type of property is this?",
+            "reason": "Property type affects access, permits, and neighbor considerations. Apartments need approval processes",
+            "type": "single_choice",
+            "required": True,
+            "options": [
+                {"value": "apartment", "label": "Apartment (Eigentumswohnung)", "description": "May need WEG approval - add 2-4 weeks", "costImpact": "low"},
+                {"value": "house", "label": "Single Family House", "description": "Full flexibility, easier access", "costImpact": "none"},
+                {"value": "terraced", "label": "Terraced/Row House", "description": "Consider neighbor walls", "costImpact": "low"},
+                {"value": "rental", "label": "Rental Property (Landlord)", "description": "Different material considerations", "costImpact": "low"}
+            ],
+            "expertHint": "Apartments: Check Teilungserklarung for renovation restrictions. Waterproofing often needs WEG documentation"
+        })
 
-		# Question 10: Specific Material Preferences
-		rag_questions.append({
-			"id": "rag_materials",
-			"category": "MATERIALS",
-			"question": "Do you have specific material preferences?",
-			"reason": "Material choices can double or triple costs. Natural stone costs 3-5x ceramic tiles",
-			"type": "multi_select",
-			"required": False,
-			"options": [
-				{"value": "ceramic_tiles", "label": "Ceramic/Porcelain Tiles", "description": "€20-80/m² - most common choice", "costImpact": "low"},
-				{"value": "natural_stone", "label": "Natural Stone (Marble, Granite)", "description": "€80-300/m² - luxury option", "costImpact": "high"},
-				{"value": "large_format", "label": "Large Format Tiles (60x60+)", "description": "€40-120/m² - modern look, more waste", "costImpact": "medium"},
-				{"value": "microcement", "label": "Microcement/Concrete Look", "description": "€60-150/m² - seamless, modern", "costImpact": "medium"},
-				{"value": "wood_look", "label": "Wood-Look Tiles", "description": "€30-80/m² - warm appearance", "costImpact": "medium"},
-				{"value": "no_preference", "label": "No specific preference", "description": "Open to recommendations", "costImpact": "none"}
-			],
-			"expertHint": "Large format tiles require perfectly level substrate - add €20-40/m² for floor preparation"
-		})
+        # DIY Preference Question
+        rag_questions.append({
+            "id": "rag_diy_preference",
+            "category": "LABOR COSTS",
+            "question": "Will you do any work yourself or hire professionals for everything?",
+            "reason": "DIY can save 30-50% on labor but voids warranties and may affect insurance. Some work requires licensed professionals",
+            "type": "single_choice",
+            "required": True,
+            "options": [
+                {"value": "full_professional", "label": "Full Professional Installation", "description": "Licensed contractors for all work", "costImpact": "high"},
+                {"value": "finishing_diy", "label": "DIY Finishing Only", "description": "Pro plumbing/electrical, DIY paint/accessories", "costImpact": "medium"},
+                {"value": "significant_diy", "label": "Significant DIY", "description": "DIY demo, tiling - pros for plumbing/electrical only", "costImpact": "low"},
+                {"value": "full_diy", "label": "Full DIY (except permits)", "description": "Maximum savings, requires skills", "costImpact": "low"}
+            ],
+            "expertHint": "German law requires licensed professionals for gas and main electrical work. DIY plumbing may void insurance"
+        })
 
-		# ===== HIDDEN COST FACTORS =====
-
-		# Question 11: Plumbing Condition (hidden factor)
-		rag_questions.append({
-			"id": "rag_plumbing_condition",
-			"category": "HIDDEN COSTS",
-			"question": "What do you know about your plumbing system?",
-			"reason": "Hidden plumbing issues are the #1 cause of budget overruns. Old pipes may need replacement",
-			"type": "single_choice",
-			"required": True,
-			"options": [
-				{"value": "modern", "label": "Modern (installed last 20 years)", "description": "Likely copper or plastic - minimal risk", "costImpact": "low"},
-				{"value": "older", "label": "Older (20-40 years)", "description": "May need inspection - moderate risk", "costImpact": "medium"},
-				{"value": "very_old", "label": "Very old (40+ years or lead pipes)", "description": "Likely needs replacement - add €3,000-8,000", "costImpact": "high"},
-				{"value": "unknown", "label": "Don't know", "description": "Recommend inspection before quote", "costImpact": "medium"}
-			],
-			"expertHint": "Lead pipes (pre-1970s) must be replaced. Galvanized steel (1960s-80s) often corroded inside"
-		})
-
-		# Question 12: Electrical System Age
-		rag_questions.append({
-			"id": "rag_electrical_condition",
-			"category": "HIDDEN COSTS",
-			"question": "What is the age of your electrical system?",
-			"reason": "German bathroom regulations require specific circuits. Old wiring may need upgrading for safety",
-			"type": "single_choice",
-			"required": True,
-			"options": [
-				{"value": "modern", "label": "Modern (has RCD/FI protection)", "description": "Meets current standards", "costImpact": "low"},
-				{"value": "older", "label": "Older but functional", "description": "May need additional circuits", "costImpact": "medium"},
-				{"value": "very_old", "label": "Pre-1990 wiring", "description": "Likely needs upgrade - add €1,500-3,500", "costImpact": "high"},
-				{"value": "unknown", "label": "Not sure", "description": "Electrician inspection recommended", "costImpact": "medium"}
-			],
-			"expertHint": "German bathrooms need dedicated circuits with RCD (30mA). Underfloor heating requires separate circuit"
-		})
-
-		# Question 13: Known Issues Not Visible
-		rag_questions.append({
-			"id": "rag_known_issues",
-			"category": "HIDDEN COSTS",
-			"question": "Are there any known issues not visible in the photos?",
-			"reason": "Disclosing known issues helps provide accurate estimates and avoid surprise costs",
-			"type": "multi_select",
-			"required": False,
-			"options": [
-				{"value": "water_damage", "label": "Previous Water Damage", "description": "May need substrate repair - €500-3,000", "costImpact": "high"},
-				{"value": "mold", "label": "Mold or Mildew Issues", "description": "Requires professional remediation - €800-2,500", "costImpact": "high"},
-				{"value": "drainage", "label": "Slow Drainage Problems", "description": "May need pipe work - €300-1,500", "costImpact": "medium"},
-				{"value": "ventilation", "label": "Ventilation/Humidity Issues", "description": "May need exhaust fan upgrade - €400-1,200", "costImpact": "medium"},
-				{"value": "structural", "label": "Floor/Wall Structural Issues", "description": "Needs assessment - €1,000-5,000+", "costImpact": "high"},
-				{"value": "none", "label": "No known issues", "description": "Space appears problem-free", "costImpact": "none"}
-			],
-			"expertHint": "Being upfront about issues saves money. Hidden problems discovered during work cause delays and premium charges"
-		})
-
-		# ===== PROPERTY & LOGISTICS =====
-
-		# Question 14: Property Type
-		rag_questions.append({
-			"id": "rag_property_type",
-			"category": "LOGISTICS",
-			"question": "What type of property is this?",
-			"reason": "Property type affects access, permits, and neighbor considerations. Apartments need approval processes",
-			"type": "single_choice",
-			"required": True,
-			"options": [
-				{"value": "apartment", "label": "Apartment (Eigentumswohnung)", "description": "May need WEG approval - add 2-4 weeks", "costImpact": "low"},
-				{"value": "house", "label": "Single Family House", "description": "Full flexibility, easier access", "costImpact": "none"},
-				{"value": "terraced", "label": "Terraced/Row House", "description": "Consider neighbor walls", "costImpact": "low"},
-				{"value": "rental", "label": "Rental Property (Landlord)", "description": "Different material considerations", "costImpact": "low"}
-			],
-			"expertHint": "Apartments: Check Teilungserklärung for renovation restrictions. Waterproofing often needs WEG documentation"
-		})
-
-		# Question 15: DIY vs Professional
-		rag_questions.append({
-			"id": "rag_diy_preference",
-			"category": "LABOR COSTS",
-			"question": "Will you do any work yourself or hire professionals for everything?",
-			"reason": "DIY can save 30-50% on labor but voids warranties and may affect insurance. Some work requires licensed professionals",
-			"type": "single_choice",
-			"required": True,
-			"options": [
-				{"value": "full_professional", "label": "Full Professional Installation", "description": "Licensed contractors for all work", "costImpact": "high"},
-				{"value": "finishing_diy", "label": "DIY Finishing Only", "description": "Pro plumbing/electrical, DIY paint/accessories", "costImpact": "medium"},
-				{"value": "significant_diy", "label": "Significant DIY", "description": "DIY demo, tiling - pros for plumbing/electrical only", "costImpact": "low"},
-				{"value": "full_diy", "label": "Full DIY (except permits)", "description": "Maximum savings, requires skills", "costImpact": "low"}
-			],
-			"expertHint": "German law requires licensed professionals for gas and main electrical work. DIY plumbing may void insurance"
-		})
-
-		return rag_questions
+        return rag_questions

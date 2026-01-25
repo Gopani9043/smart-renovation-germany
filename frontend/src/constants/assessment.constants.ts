@@ -14,13 +14,13 @@ export const BATHROOM_ASSESSMENT_STEPS: AssessmentStep[] = [
   {
     id: 'media_upload',
     title: 'Photo & Video',
-    icon: '📸',
+    icon: 'camera',
     description: 'Upload images or videos of your bathroom',
     questions: [
       {
         id: 'media_files',
         category: 'VISUAL ANALYSIS',
-        categoryIcon: '🎥',
+        categoryIcon: 'video',
         text: 'Upload photos or videos of your current bathroom',
         type: 'file_upload',
         required: false,
@@ -37,21 +37,21 @@ export const BATHROOM_ASSESSMENT_STEPS: AssessmentStep[] = [
   {
     id: 'property_type',
     title: 'Property Type',
-    icon: '🏠',
+    icon: 'home',
     description: 'Tell us about your property',
     questions: [
       {
         id: 'building_type',
         category: 'PROPERTY DETAILS',
-        categoryIcon: '🏗️',
+        categoryIcon: 'building',
         text: 'What type of building is your property?',
         type: 'single_choice',
         required: true,
         options: [
-          { value: 'apartment', label: 'Apartment (Wohnung)', description: 'Multi-unit residential building', icon: '🏢' },
-          { value: 'house', label: 'House (Einfamilienhaus)', description: 'Single-family detached home', icon: '🏡' },
-          { value: 'townhouse', label: 'Townhouse (Reihenhaus)', description: 'Row house or terraced house', icon: '🏘️' },
-          { value: 'other', label: 'Other', description: 'Commercial or mixed-use', icon: '🏛️' }
+          { value: 'apartment', label: 'Apartment (Wohnung)', description: 'Multi-unit residential building', icon: 'apartment' },
+          { value: 'house', label: 'House (Einfamilienhaus)', description: 'Single-family detached home', icon: 'house' },
+          { value: 'townhouse', label: 'Townhouse (Reihenhaus)', description: 'Row house or terraced house', icon: 'townhouse' },
+          { value: 'other', label: 'Other', description: 'Commercial or mixed-use', icon: 'building-alt' }
         ],
         expertHint: {
           title: 'Why does this matter?',
@@ -61,16 +61,16 @@ export const BATHROOM_ASSESSMENT_STEPS: AssessmentStep[] = [
       {
         id: 'building_age',
         category: 'PROPERTY DETAILS',
-        categoryIcon: '📅',
+        categoryIcon: 'calendar',
         text: 'When was your building constructed?',
         type: 'single_choice',
         required: true,
         options: [
-          { value: 'pre_1950', label: 'Before 1950 (Altbau)', description: 'May have special requirements', icon: '🏚️', costImpact: 'high' },
-          { value: '1950_1980', label: '1950-1980', description: 'Post-war construction', icon: '🏗️', costImpact: 'medium' },
-          { value: '1980_2000', label: '1980-2000', description: 'Modern construction standards', icon: '🏢', costImpact: 'low' },
-          { value: 'post_2000', label: 'After 2000 (Neubau)', description: 'Current building codes', icon: '🏠', costImpact: 'low' },
-          { value: 'unknown', label: 'Not sure', description: 'We will assume average', icon: '❓' }
+          { value: 'pre_1950', label: 'Before 1950 (Altbau)', description: 'May have special requirements', icon: 'historic', costImpact: 'high' },
+          { value: '1950_1980', label: '1950-1980', description: 'Post-war construction', icon: 'building', costImpact: 'medium' },
+          { value: '1980_2000', label: '1980-2000', description: 'Modern construction standards', icon: 'office', costImpact: 'low' },
+          { value: 'post_2000', label: 'After 2000 (Neubau)', description: 'Current building codes', icon: 'home', costImpact: 'low' },
+          { value: 'unknown', label: 'Not sure', description: 'We will assume average', icon: 'help' }
         ],
         expertHint: {
           title: 'Why is building age important?',
@@ -84,13 +84,13 @@ export const BATHROOM_ASSESSMENT_STEPS: AssessmentStep[] = [
   {
     id: 'quality_level',
     title: 'Quality Level',
-    icon: '⭐',
+    icon: 'star',
     description: 'Choose your desired quality standard',
     questions: [
       {
         id: 'quality_preference',
         category: 'QUALITY STANDARD',
-        categoryIcon: '💎',
+        categoryIcon: 'diamond',
         text: 'What quality level are you aiming for?',
         type: 'single_choice',
         required: true,
@@ -99,28 +99,28 @@ export const BATHROOM_ASSESSMENT_STEPS: AssessmentStep[] = [
             value: 'budget',
             label: 'Budget-Friendly',
             description: 'Functional basics, standard materials from Baumarkt',
-            icon: '💰',
+            icon: 'wallet',
             costImpact: 'low'
           },
           {
             value: 'standard',
             label: 'Standard Quality',
             description: 'German brands (Grohe, Villeroy & Boch), good durability',
-            icon: '⭐',
+            icon: 'star',
             costImpact: 'medium'
           },
           {
             value: 'premium',
             label: 'Premium Quality',
             description: 'Designer brands (Hansgrohe, Duravit), superior finishes',
-            icon: '✨',
+            icon: 'sparkles',
             costImpact: 'high'
           },
           {
             value: 'luxury',
             label: 'Luxury',
             description: 'High-end brands (Dornbracht, Axor), smart features',
-            icon: '👑',
+            icon: 'crown',
             costImpact: 'high'
           }
         ],
@@ -136,27 +136,27 @@ export const BATHROOM_ASSESSMENT_STEPS: AssessmentStep[] = [
   {
     id: 'budget_range',
     title: 'Budget Range',
-    icon: '💶',
+    icon: 'euro',
     description: 'Your investment range',
     questions: [
       {
         id: 'budget_estimate',
         category: 'BUDGET PLANNING',
-        categoryIcon: '💰',
+        categoryIcon: 'wallet',
         text: 'What is your approximate budget for this renovation?',
         type: 'single_choice',
         required: true,
         options: [
-          { value: 'under_10k', label: 'Under €10,000', description: 'Basic refresh, partial renovation', icon: '💵' },
-          { value: '10k_20k', label: '€10,000 - €20,000', description: 'Standard full renovation', icon: '💶' },
-          { value: '20k_35k', label: '€20,000 - €35,000', description: 'Premium full renovation', icon: '💷' },
-          { value: '35k_50k', label: '€35,000 - €50,000', description: 'High-end renovation', icon: '💴' },
-          { value: 'over_50k', label: 'Over €50,000', description: 'Luxury or large bathroom', icon: '💎' },
-          { value: 'flexible', label: 'Flexible / Not sure', description: 'Let the estimate guide me', icon: '🤔' }
+          { value: 'under_10k', label: 'Under EUR 10,000', description: 'Basic refresh, partial renovation', icon: 'money-1' },
+          { value: '10k_20k', label: 'EUR 10,000 - 20,000', description: 'Standard full renovation', icon: 'money-2' },
+          { value: '20k_35k', label: 'EUR 20,000 - 35,000', description: 'Premium full renovation', icon: 'money-3' },
+          { value: '35k_50k', label: 'EUR 35,000 - 50,000', description: 'High-end renovation', icon: 'money-4' },
+          { value: 'over_50k', label: 'Over EUR 50,000', description: 'Luxury or large bathroom', icon: 'diamond' },
+          { value: 'flexible', label: 'Flexible / Not sure', description: 'Let the estimate guide me', icon: 'help' }
         ],
         expertHint: {
           title: 'Budget guidance',
-          content: 'In Germany, a standard bathroom renovation (6-8 m²) typically costs €15,000-€25,000 for mid-range quality. This includes labor, materials, and fixtures.'
+          content: 'In Germany, a standard bathroom renovation (6-8 m2) typically costs EUR 15,000-25,000 for mid-range quality. This includes labor, materials, and fixtures.'
         }
       }
     ]
@@ -166,43 +166,43 @@ export const BATHROOM_ASSESSMENT_STEPS: AssessmentStep[] = [
   {
     id: 'structural_scope',
     title: 'Structural Scope',
-    icon: '🔨',
+    icon: 'hammer',
     description: 'What changes are needed?',
     questions: [
       {
         id: 'structural_changes',
         category: 'BUILDING STRUCTURE',
-        categoryIcon: '🏗️',
+        categoryIcon: 'building',
         text: 'Does your bathroom renovation require structural changes?',
         type: 'single_choice',
         required: true,
         options: [
-          { value: 'none', label: 'No structural changes', description: 'Keep existing layout', icon: '✅', costImpact: 'low' },
-          { value: 'minor', label: 'Minor adjustments', description: 'Moving fixtures within existing space', icon: '🔧', costImpact: 'medium' },
-          { value: 'major', label: 'Major structural changes', description: 'Moving walls, changing layout', icon: '🏗️', costImpact: 'high' },
-          { value: 'not_sure', label: 'Not sure', description: 'Need professional assessment', icon: '❓' }
+          { value: 'none', label: 'No structural changes', description: 'Keep existing layout', icon: 'check', costImpact: 'low' },
+          { value: 'minor', label: 'Minor adjustments', description: 'Moving fixtures within existing space', icon: 'wrench', costImpact: 'medium' },
+          { value: 'major', label: 'Major structural changes', description: 'Moving walls, changing layout', icon: 'building', costImpact: 'high' },
+          { value: 'not_sure', label: 'Not sure', description: 'Need professional assessment', icon: 'help' }
         ],
         helperText: 'You can change this later',
         expertHint: {
           title: 'Why is this important?',
-          content: 'Structural changes strongly influence cost, permits, and financing eligibility in Germany. Moving load-bearing walls requires engineering approval and can add €5,000-€15,000.'
+          content: 'Structural changes strongly influence cost, permits, and financing eligibility in Germany. Moving load-bearing walls requires engineering approval and can add EUR 5,000-15,000.'
         }
       },
       {
         id: 'bathroom_size',
         category: 'ROOM DIMENSIONS',
-        categoryIcon: '📐',
+        categoryIcon: 'ruler',
         text: 'What is the approximate size of your bathroom?',
         type: 'range_slider',
         required: true,
         min: 3,
         max: 25,
         step: 0.5,
-        unit: 'm²',
+        unit: 'm2',
         defaultValue: 8,
         expertHint: {
           title: 'Size matters',
-          content: 'Bathroom size directly affects tile quantity, waterproofing area, and labor hours. German average is 7-9 m² for main bathrooms.'
+          content: 'Bathroom size directly affects tile quantity, waterproofing area, and labor hours. German average is 7-9 m2 for main bathrooms.'
         }
       }
     ]
@@ -212,41 +212,41 @@ export const BATHROOM_ASSESSMENT_STEPS: AssessmentStep[] = [
   {
     id: 'technical_systems',
     title: 'Technical Systems',
-    icon: '🔌',
+    icon: 'plug',
     description: 'Plumbing, electrical, heating',
     questions: [
       {
         id: 'plumbing_condition',
         category: 'PLUMBING',
-        categoryIcon: '🚿',
+        categoryIcon: 'droplet',
         text: 'What is the condition of your existing plumbing?',
         type: 'single_choice',
         required: true,
         options: [
-          { value: 'good', label: 'Good condition', description: 'Modern pipes, no issues', icon: '✅', costImpact: 'low' },
-          { value: 'fair', label: 'Fair condition', description: 'Some repairs needed', icon: '🔧', costImpact: 'medium' },
-          { value: 'poor', label: 'Poor / Old pipes', description: 'Full replacement recommended', icon: '⚠️', costImpact: 'high' },
-          { value: 'unknown', label: 'Unknown', description: 'Not visible or not sure', icon: '❓' }
+          { value: 'good', label: 'Good condition', description: 'Modern pipes, no issues', icon: 'check', costImpact: 'low' },
+          { value: 'fair', label: 'Fair condition', description: 'Some repairs needed', icon: 'wrench', costImpact: 'medium' },
+          { value: 'poor', label: 'Poor / Old pipes', description: 'Full replacement recommended', icon: 'alert', costImpact: 'high' },
+          { value: 'unknown', label: 'Unknown', description: 'Not visible or not sure', icon: 'help' }
         ],
         expertHint: {
           title: 'Plumbing considerations',
-          content: 'Old copper or lead pipes (common in pre-1970 buildings) should be replaced. This adds €2,000-€5,000 but prevents future water damage and health issues.'
+          content: 'Old copper or lead pipes (common in pre-1970 buildings) should be replaced. This adds EUR 2,000-5,000 but prevents future water damage and health issues.'
         }
       },
       {
         id: 'electrical_upgrade',
         category: 'ELECTRICAL',
-        categoryIcon: '⚡',
+        categoryIcon: 'zap',
         text: 'Do you need electrical upgrades?',
         type: 'multi_select',
         required: false,
         options: [
-          { value: 'new_lighting', label: 'New lighting fixtures', icon: '💡' },
-          { value: 'heated_floor', label: 'Electric underfloor heating', icon: '🔥' },
-          { value: 'more_outlets', label: 'Additional power outlets', icon: '🔌' },
-          { value: 'smart_features', label: 'Smart home features', icon: '📱' },
-          { value: 'ventilation', label: 'New ventilation fan', icon: '🌀' },
-          { value: 'none', label: 'No electrical changes needed', icon: '✅' }
+          { value: 'new_lighting', label: 'New lighting fixtures', icon: 'lightbulb' },
+          { value: 'heated_floor', label: 'Electric underfloor heating', icon: 'thermometer' },
+          { value: 'more_outlets', label: 'Additional power outlets', icon: 'plug' },
+          { value: 'smart_features', label: 'Smart home features', icon: 'smartphone' },
+          { value: 'ventilation', label: 'New ventilation fan', icon: 'wind' },
+          { value: 'none', label: 'No electrical changes needed', icon: 'check' }
         ],
         expertHint: {
           title: 'Electrical in wet rooms',
@@ -256,15 +256,15 @@ export const BATHROOM_ASSESSMENT_STEPS: AssessmentStep[] = [
       {
         id: 'heating_preference',
         category: 'HEATING',
-        categoryIcon: '🌡️',
+        categoryIcon: 'thermometer',
         text: 'What heating do you want in the bathroom?',
         type: 'single_choice',
         required: true,
         options: [
-          { value: 'existing', label: 'Keep existing radiator', description: 'No changes to heating', icon: '🔄', costImpact: 'low' },
-          { value: 'towel_rail', label: 'Heated towel rail', description: 'Replace with towel radiator', icon: '🧺', costImpact: 'medium' },
-          { value: 'underfloor', label: 'Underfloor heating', description: 'Electric or water-based', icon: '🔥', costImpact: 'high' },
-          { value: 'both', label: 'Towel rail + Underfloor', description: 'Maximum comfort', icon: '✨', costImpact: 'high' }
+          { value: 'existing', label: 'Keep existing radiator', description: 'No changes to heating', icon: 'refresh', costImpact: 'low' },
+          { value: 'towel_rail', label: 'Heated towel rail', description: 'Replace with towel radiator', icon: 'towel', costImpact: 'medium' },
+          { value: 'underfloor', label: 'Underfloor heating', description: 'Electric or water-based', icon: 'thermometer', costImpact: 'high' },
+          { value: 'both', label: 'Towel rail + Underfloor', description: 'Maximum comfort', icon: 'sparkles', costImpact: 'high' }
         ]
       }
     ]
@@ -274,37 +274,37 @@ export const BATHROOM_ASSESSMENT_STEPS: AssessmentStep[] = [
   {
     id: 'finishes',
     title: 'Finishes',
-    icon: '🎨',
+    icon: 'palette',
     description: 'Fixtures, tiles, and style',
     questions: [
       {
         id: 'fixture_selection',
         category: 'FIXTURES',
-        categoryIcon: '🚽',
+        categoryIcon: 'bath',
         text: 'Which fixtures do you want to include?',
         type: 'multi_select',
         required: true,
         options: [
-          { value: 'shower', label: 'Shower', description: 'Walk-in or enclosure', icon: '🚿' },
-          { value: 'bathtub', label: 'Bathtub', description: 'Built-in or freestanding', icon: '🛁' },
-          { value: 'toilet', label: 'Toilet', description: 'Wall-hung or floor-mounted', icon: '🚽' },
-          { value: 'washbasin', label: 'Washbasin', description: 'Single or double', icon: '🚰' },
-          { value: 'vanity', label: 'Vanity unit', description: 'Storage cabinet', icon: '🗄️' },
-          { value: 'bidet', label: 'Bidet / Shower toilet', description: 'Separate or integrated', icon: '💦' }
+          { value: 'shower', label: 'Shower', description: 'Walk-in or enclosure', icon: 'shower' },
+          { value: 'bathtub', label: 'Bathtub', description: 'Built-in or freestanding', icon: 'bath' },
+          { value: 'toilet', label: 'Toilet', description: 'Wall-hung or floor-mounted', icon: 'toilet' },
+          { value: 'washbasin', label: 'Washbasin', description: 'Single or double', icon: 'sink' },
+          { value: 'vanity', label: 'Vanity unit', description: 'Storage cabinet', icon: 'cabinet' },
+          { value: 'bidet', label: 'Bidet / Shower toilet', description: 'Separate or integrated', icon: 'droplet' }
         ]
       },
       {
         id: 'tile_coverage',
         category: 'TILING',
-        categoryIcon: '🔲',
+        categoryIcon: 'grid',
         text: 'How much wall tiling do you want?',
         type: 'single_choice',
         required: true,
         options: [
-          { value: 'full', label: 'Full height (floor to ceiling)', description: 'Complete tile coverage', icon: '⬛', costImpact: 'high' },
-          { value: 'three_quarter', label: 'Three-quarter height (~2m)', description: 'Tiles up to door height', icon: '🔳', costImpact: 'medium' },
-          { value: 'half', label: 'Half height (~1.2m)', description: 'Partial coverage, paint above', icon: '◻️', costImpact: 'low' },
-          { value: 'wet_areas', label: 'Wet areas only', description: 'Shower and behind basin', icon: '💧', costImpact: 'low' }
+          { value: 'full', label: 'Full height (floor to ceiling)', description: 'Complete tile coverage', icon: 'square-full', costImpact: 'high' },
+          { value: 'three_quarter', label: 'Three-quarter height (~2m)', description: 'Tiles up to door height', icon: 'square-three-quarter', costImpact: 'medium' },
+          { value: 'half', label: 'Half height (~1.2m)', description: 'Partial coverage, paint above', icon: 'square-half', costImpact: 'low' },
+          { value: 'wet_areas', label: 'Wet areas only', description: 'Shower and behind basin', icon: 'droplet', costImpact: 'low' }
         ],
         expertHint: {
           title: 'Tile coverage impact',
@@ -314,16 +314,16 @@ export const BATHROOM_ASSESSMENT_STEPS: AssessmentStep[] = [
       {
         id: 'design_style',
         category: 'DESIGN',
-        categoryIcon: '🎨',
+        categoryIcon: 'palette',
         text: 'What design style do you prefer?',
         type: 'single_choice',
         required: true,
         options: [
-          { value: 'modern', label: 'Modern Minimalist', description: 'Clean lines, neutral colors', icon: '⬜' },
-          { value: 'classic', label: 'Classic / Traditional', description: 'Timeless, warm tones', icon: '🏛️' },
-          { value: 'industrial', label: 'Industrial', description: 'Concrete, metal accents', icon: '🏭' },
-          { value: 'scandinavian', label: 'Scandinavian', description: 'Light wood, white, simple', icon: '🌲' },
-          { value: 'luxury', label: 'Luxury Spa', description: 'High-end, hotel-like', icon: '✨' }
+          { value: 'modern', label: 'Modern Minimalist', description: 'Clean lines, neutral colors', icon: 'square' },
+          { value: 'classic', label: 'Classic / Traditional', description: 'Timeless, warm tones', icon: 'columns' },
+          { value: 'industrial', label: 'Industrial', description: 'Concrete, metal accents', icon: 'factory' },
+          { value: 'scandinavian', label: 'Scandinavian', description: 'Light wood, white, simple', icon: 'tree' },
+          { value: 'luxury', label: 'Luxury Spa', description: 'High-end, hotel-like', icon: 'sparkles' }
         ]
       }
     ]
@@ -333,46 +333,46 @@ export const BATHROOM_ASSESSMENT_STEPS: AssessmentStep[] = [
   {
     id: 'constraints',
     title: 'Constraints',
-    icon: '⚠️',
+    icon: 'alert-triangle',
     description: 'Special requirements',
     questions: [
       {
         id: 'accessibility_needs',
         category: 'ACCESSIBILITY',
-        categoryIcon: '♿',
+        categoryIcon: 'accessibility',
         text: 'Do you need accessibility features?',
         type: 'multi_select',
         required: false,
         options: [
-          { value: 'grab_bars', label: 'Grab bars / handrails', icon: '🤲' },
-          { value: 'walk_in_shower', label: 'Barrier-free walk-in shower', icon: '🚿' },
-          { value: 'raised_toilet', label: 'Raised toilet seat', icon: '🚽' },
-          { value: 'wide_door', label: 'Wider door opening', icon: '🚪' },
-          { value: 'none', label: 'No accessibility needs', icon: '✅' }
+          { value: 'grab_bars', label: 'Grab bars / handrails', icon: 'grip' },
+          { value: 'walk_in_shower', label: 'Barrier-free walk-in shower', icon: 'shower' },
+          { value: 'raised_toilet', label: 'Raised toilet seat', icon: 'toilet' },
+          { value: 'wide_door', label: 'Wider door opening', icon: 'door' },
+          { value: 'none', label: 'No accessibility needs', icon: 'check' }
         ],
         expertHint: {
           title: 'KfW Funding',
-          content: 'Accessibility features may qualify for KfW 159 "Age-appropriate Conversion" grants up to €6,250 or low-interest loans up to €50,000.'
+          content: 'Accessibility features may qualify for KfW 159 "Age-appropriate Conversion" grants up to EUR 6,250 or low-interest loans up to EUR 50,000.'
         }
       },
       {
         id: 'timeline',
         category: 'TIMELINE',
-        categoryIcon: '📅',
+        categoryIcon: 'calendar',
         text: 'When do you want to complete this renovation?',
         type: 'single_choice',
         required: true,
         options: [
-          { value: 'asap', label: 'As soon as possible', description: 'Within 1-2 months', icon: '⚡' },
-          { value: '3_months', label: 'Within 3 months', description: 'Standard timeline', icon: '📅' },
-          { value: '6_months', label: 'Within 6 months', description: 'Flexible planning', icon: '🗓️' },
-          { value: 'flexible', label: 'Flexible / Planning phase', description: 'No rush', icon: '🤔' }
+          { value: 'asap', label: 'As soon as possible', description: 'Within 1-2 months', icon: 'zap' },
+          { value: '3_months', label: 'Within 3 months', description: 'Standard timeline', icon: 'calendar' },
+          { value: '6_months', label: 'Within 6 months', description: 'Flexible planning', icon: 'calendar-range' },
+          { value: 'flexible', label: 'Flexible / Planning phase', description: 'No rush', icon: 'help' }
         ]
       },
       {
         id: 'special_requirements',
         category: 'SPECIAL NOTES',
-        categoryIcon: '📝',
+        categoryIcon: 'note',
         text: 'Any special requirements or concerns?',
         type: 'text_input',
         required: false,
@@ -386,13 +386,13 @@ export const BATHROOM_ASSESSMENT_STEPS: AssessmentStep[] = [
   {
     id: 'summary',
     title: 'Summary',
-    icon: '✅',
+    icon: 'check-circle',
     description: 'Review and generate estimate',
     questions: [
       {
         id: 'confidence_overall',
         category: 'CONFIDENCE CHECK',
-        categoryIcon: '🎯',
+        categoryIcon: 'target',
         text: 'How confident are you in the information provided?',
         type: 'confidence',
         required: true,
